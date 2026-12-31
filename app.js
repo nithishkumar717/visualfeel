@@ -60,8 +60,6 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
 
   // DOM
   const webglRoot = document.getElementById("webglRoot");
-  const introOverlay = document.getElementById("introOverlay");
-  const startBtn = document.getElementById("startBtn");
   const sceneDotsEl = document.getElementById("sceneDots");
   const audioBtn = document.getElementById("audioBtn");
   const pauseBtn = document.getElementById("pauseBtn");
@@ -91,7 +89,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   let config = loadConfig();
   let customPhotoImg = null;
   let bakedPortraitData = null;
-  let started = false;
+  let started = true;
   let paused = false;
   let simTime = 0;
   let lastPerf = performance.now();
@@ -757,16 +755,6 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   window.addEventListener("pointermove", (e) => {
     mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
     mouseY = -(e.clientY / window.innerHeight - 0.5) * 2;
-  });
-
-  startBtn.addEventListener("click", () => {
-    started = true;
-    simTime = 0.01;
-    cycleCount = 0;
-    introOverlay.classList.add("hidden");
-    updateDots();
-    showQuote(0);
-    startAmbientAudio();
   });
 
   // Tap canvas to smoothly jump ahead to the dive!
