@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>For Nithyashree — 3D Universe of Blooms</title>
+  <title>For Nithyashree — Happy New Year 2027</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600;1,700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
   <script type="importmap">
     {
@@ -18,16 +18,13 @@
   </script>
 </head>
 <body>
-  <!-- Fullscreen WebGL Three.js canvas -->
-  <div id="webglRoot" aria-label="Interactive 3D glowing flower tribute for Nithyashree"></div>
+  <!-- Fullscreen WebGL Three.js sunlit garden -->
+  <div id="webglRoot" aria-label="Interactive 3D golden-hour garden for Nithyashree"></div>
 
-  <!-- Subtle filmic letterbox + radial vignette + grain -->
+  <!-- Soft warm golden-hour sunlight filter overlay -->
   <div class="vignette" aria-hidden="true"></div>
-  <div class="letterbox letterbox-top" aria-hidden="true"></div>
-  <div class="letterbox letterbox-bottom" aria-hidden="true"></div>
-  <div class="film-grain" aria-hidden="true"></div>
 
-  <!-- Minimal top bar -->
+  <!-- Minimal top bar (settings removed) -->
   <header class="top-bar">
     <div class="brand-tag" id="brandTag">FOR NITHYASHREE</div>
     <div class="scene-dots" id="sceneDots" role="tablist" aria-label="Scene navigation"></div>
@@ -35,78 +32,26 @@
       <button id="audioBtn" class="icon-btn" title="Toggle soft ambient music" aria-label="Toggle soft ambient music">
         <span class="btn-icon">♪</span>
       </button>
-      <button id="pauseBtn" class="icon-btn" title="Pause or resume auto-morph" aria-label="Pause or resume auto-morph">
+      <button id="pauseBtn" class="icon-btn" title="Pause or resume animation" aria-label="Pause or resume animation">
         <span class="btn-icon" id="pauseIcon">❚❚</span>
-      </button>
-      <button id="customizeBtn" class="icon-btn" title="Customize text, photo & quotes" aria-label="Customize text, photo & quotes">
-        <span class="btn-icon">⚙</span>
       </button>
     </div>
   </header>
 
-  <!-- Floating caption / feel-good quote band -->
+  <!-- Floating frosted story quote card -->
   <section class="story-band" aria-live="polite">
     <div class="quote-pill" id="quotePill">
-      <span class="quote-tag" id="quoteTag">FOR NITHYASHREE</span>
+      <span class="quote-tag" id="quoteTag">I · HAPPY NEW YEAR · 2027</span>
       <p class="quote-text" id="quoteText"></p>
     </div>
   </section>
 
   <!-- Subtle bottom hint -->
   <footer class="bottom-hint" id="bottomHint">
-    <span id="sceneLabel">NITHYASHREE</span>
+    <span id="sceneLabel">HAPPY NEW YEAR · 2027</span>
     <span class="dot-sep">·</span>
-    <span>tap to dive into the flower</span>
+    <span>tap to glide forward</span>
   </footer>
-
-  <!-- Slide-out Customization Drawer -->
-  <div class="drawer-backdrop" id="drawerBackdrop"></div>
-  <section class="customize-drawer" id="customizeDrawer" aria-hidden="true">
-    <div class="drawer-header">
-      <h2>Personalize</h2>
-      <button id="closeDrawerBtn" class="icon-btn" aria-label="Close customization drawer">✕</button>
-    </div>
-
-    <div class="drawer-body">
-      <label class="field">
-        <span>Her name</span>
-        <input type="text" id="nameInput" value="Nithyashree" maxlength="28" />
-      </label>
-
-      <label class="field">
-        <span>Opening 3D text (Scene 1)</span>
-        <input type="text" id="titleInput" value="NITHYASHREE" maxlength="20" />
-      </label>
-
-      <label class="field">
-        <span>Warm 3D message (Scene 4)</span>
-        <input type="text" id="closingInput" value="I LIKE YOU" maxlength="20" />
-      </label>
-
-      <div class="field">
-        <span>Her photo for 3D Portrait (Scene 3)</span>
-        <p class="field-hint">Converted to glowing 3D particles locally in your browser.</p>
-        <div class="photo-actions">
-          <label class="secondary-btn file-btn">
-            Choose Photo
-            <input type="file" id="photoInput" accept="image/*" hidden />
-          </label>
-          <button id="clearPhotoBtn" class="text-btn" type="button">Use 3D Lotus Rose</button>
-        </div>
-        <div class="photo-status" id="photoStatus">Using 3D mathematical lotus rose</div>
-      </div>
-
-      <label class="field">
-        <span>Feel-good quotes (one per line)</span>
-        <textarea id="quotesInput" rows="7"></textarea>
-      </label>
-
-      <div class="drawer-footer-actions">
-        <button id="applyBtn" class="primary-btn full-width" type="button">Save & Rebuild 3D</button>
-        <button id="resetBtn" class="secondary-btn full-width" type="button">Reset Defaults</button>
-      </div>
-    </div>
-  </section>
 
   <script type="module" src="app.js"></script>
 </body>
