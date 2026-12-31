@@ -270,6 +270,157 @@ import { LILY, cluster, rand } from "./flowers.js";
   }
   scene.add(gardenFlowerGroup);
 
+  // Curved wooden/stone stepping path leading through the enchanted garden
+  const stoneGeo = new THREE.CylinderGeometry(0.68, 0.74, 0.14, 16);
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0xefe3d4, roughness: 0.92, metalness: 0.02 });
+  for (let i = 0; i < 18; i++) {
+    const z = 7.5 - i * 2.15;
+    const x = Math.sin(i * 0.45) * 0.55;
+    const y = meadowHeight(x, z) + 0.04;
+    const stone = new THREE.Mesh(stoneGeo, stoneMat);
+    stone.position.set(x, y, z);
+    stone.scale.set(1.15, 1, 0.82);
+    stone.rotation.y = Math.sin(i) * 0.35;
+    scene.add(stone);
+  }
+
+  // Stylized 3D Enchanted Sakura / Blossom Trees framing the garden path
+  const treeCanopies = [];
+  function createBlossomTree(x, z, scale = 1, tint = 0xffb7ca) {
+    const tree = new THREE.Group();
+    const baseY = meadowHeight(x, z);
+    tree.position.set(x, baseY, z);
+    tree.scale.setScalar(scale);
+
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b473a, roughness: 0.9 });
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.42, 4.2, 8), trunkMat);
+    trunk.position.y = 2.0;
+    trunk.rotation.z = (Math.random() - 0.5) * 0.14;
+    tree.add(trunk);
+
+    const canopy = new THREE.Group();
+    canopy.position.y = 4.2;
+    const puffGeo = new THREE.IcosahedronGeometry(1.45, 2);
+    const puffOffsets = [
+      [0, 0.6, 0, 1.35],
+      [-1.15, 0.1, 0.4, 0.98],
+      [1.18, 0.15, -0.35, 1.05],
+      [0.3, 0.3, 1.05, 0.9],
+      [-0.45, 0.45, -0.95, 0.92]
+    ];
+    puffOffsets.forEach(([px, py, pz, s], i) => {
+      const m = new THREE.Mesh(
+        puffGeo,
+        new THREE.MeshStandardMaterial({
+          color: i % 2 === 0 ? tint : 0xffe4eb,
+          roughness: 0.72,
+          metalness: 0.02
+        })
+      );
+      m.position.set(px, py, pz);
+      m.scale.set(s * 1.1, s * 0.78, s * 1.05);
+      canopy.add(m);
+    });
+    tree.add(canopy);
+    tree.userData = { canopy, phase: Math.random() * Math.PI * 2 };
+    treeCanopies.push(tree);
+    return tree;
+  }
+
+  const treeSpots = [
+    [-7.8, -1.5, 1.18, 0xffaec4],
+    [8.2, -3.2, 1.08, 0xffc6d5],
+    [-8.6, -12.0, 1.28, 0xffbfd0],
+    [8.4, -15.2, 1.15, 0xffa8c0],
+    [-7.6, -24.0, 1.22, 0xffd0dc],
+    [7.8, -28.0, 1.32, 0xffb3c8]
+  ];
+  treeSpots.forEach(([x, z, s, tint]) => scene.add(createBlossomTree(x, z, s, tint)));
+
+  // Delicate 3D Garden Rose Archway framing the entrance banner
+  const archGroup = new THREE.Group();
+  const archY = meadowHeight(0, 1.8);
+  archGroup.position.set(0, archY, 1.8);
+  const archGeo = new THREE.TorusGeometry(4.65, 0.16, 10, 40, Math.PI);
+  const archMat = new THREE.MeshStandardMaterial({ color: 0xf7eee6, roughness: 0.65 });
+  const archMesh = new THREE.Mesh(archGeo, archMat);
+  archMesh.position.y = 0.2;
+  archGroup.add(archMesh);
+
+  const archFlowers = [];
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 63) * Math.PI;
+    archFlowers.push({
+      p: [Math.cos(a) * 4.65 + (Math.random() - 0.5) * 0.28, Math.sin(a) * 4.65 + 0.22, (Math.random() - 0.5) * 0.28],
+      n: [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 0.9],
+      s: 0.26 + Math.random() * 0.22,
+      k: 0.92 + Math.random() * 0.25,
+      d: 0
+    });
+  }
+  archGroup.add(cluster(LILY, 4, GARDEN_COLORS.sakura, archFlowers, { edge: 0.22, sway: 0.04 }));
+  scene.add(archGroup);
+
+  // 16 Animated 3D Flapping Pastel Butterflies gliding across the meadow!
+  const butterflies = [];
+  const wingGeo = new THREE.CircleGeometry(0.18, 6);
+  wingGeo.scale(1.25, 0.85, 1);
+  wingGeo.translate(0.14, 0, 0);
+  const butterflyPalette = [0xff8fb1, 0xffd166, 0x8ecae6, 0xd4a5ff, 0xffb4a2];
+
+  for (let i = 0; i < 16; i++) {
+    const bf = new THREE.Group();
+    const mat = new THREE.MeshBasicMaterial({
+      color: butterflyPalette[i % butterflyPalette.length],
+      side: THREE.DoubleSide
+    });
+    const wingL = new THREE.Mesh(wingGeo, mat);
+    const wingR = new THREE.Mesh(wingGeo, mat);
+    wingR.rotation.y = Math.PI;
+    bf.add(wingL, wingR);
+
+    const cx = (Math.random() - 0.5) * 14;
+    const cz = -Math.random() * 26 + 4;
+    const cy = meadowHeight(cx, cz) + 2.2 + Math.random() * 2.8;
+    bf.userData = {
+      wingL,
+      wingR,
+      cx,
+      cy,
+      cz,
+      rx: 1.4 + Math.random() * 2.2,
+      rz: 1.4 + Math.random() * 2.2,
+      speed: 0.35 + Math.random() * 0.4,
+      flapSpeed: 10 + Math.random() * 6,
+      phase: Math.random() * Math.PI * 2
+    };
+    scene.add(bf);
+    butterflies.push(bf);
+  }
+
+  // Shimmering golden sunlit pollen / firefly motes
+  const glowCount = 160;
+  const glowGeo = new THREE.BufferGeometry();
+  const glowPos = new Float32Array(glowCount * 3);
+  const glowSeeds = [];
+  for (let i = 0; i < glowCount; i++) {
+    glowPos[i * 3] = (Math.random() - 0.5) * 28;
+    glowPos[i * 3 + 1] = Math.random() * 7.5 + 0.6;
+    glowPos[i * 3 + 2] = -Math.random() * 34 + 6;
+    glowSeeds.push(Math.random() * Math.PI * 2);
+  }
+  glowGeo.setAttribute("position", new THREE.BufferAttribute(glowPos, 3));
+  const glowMat = new THREE.PointsMaterial({
+    color: 0xffe89e,
+    size: 0.16,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const glowMotes = new THREE.Points(glowGeo, glowMat);
+  scene.add(glowMotes);
+
   // Softly swaying cherry-blossom & sunlit petal canopy drifting through the breeze
   const petalCount = 260;
   const petalGeo = new THREE.BufferGeometry();
@@ -648,6 +799,38 @@ import { LILY, cluster, rand } from "./flowers.js";
         }
       }
       petalGeo.attributes.position.needsUpdate = true;
+
+      // Gentle breeze sway on blossom tree canopies
+      for (const tree of treeCanopies) {
+        const ph = tree.userData.phase;
+        tree.userData.canopy.rotation.z = Math.sin(elapsed * 0.85 + ph) * 0.045;
+        tree.userData.canopy.rotation.x = Math.cos(elapsed * 0.65 + ph) * 0.03;
+      }
+
+      // Flapping 3D butterflies gliding in figure-8 curves
+      for (const bf of butterflies) {
+        const u = bf.userData;
+        const a = elapsed * u.speed + u.phase;
+        const nx = u.cx + Math.cos(a) * u.rx;
+        const nz = u.cz + Math.sin(a * 2) * u.rz * 0.5;
+        const ny = u.cy + Math.sin(a * 1.5) * 0.45;
+        bf.rotation.y = Math.atan2(nx - bf.position.x, nz - bf.position.z);
+        bf.position.set(nx, ny, nz);
+        const flap = Math.sin(elapsed * u.flapSpeed + u.phase) * 0.95;
+        u.wingL.rotation.y = flap;
+        u.wingR.rotation.y = Math.PI - flap;
+      }
+
+      // Shimmering golden pollen motes drifting softly upward
+      const gArr = glowGeo.attributes.position.array;
+      for (let i = 0; i < glowCount; i++) {
+        const ph = glowSeeds[i];
+        gArr[i * 3 + 1] += dt * (0.14 + Math.sin(elapsed + ph) * 0.08);
+        gArr[i * 3] += Math.sin(elapsed * 0.7 + ph) * dt * 0.16;
+        if (gArr[i * 3 + 1] > 8.5) gArr[i * 3 + 1] = 0.6;
+      }
+      glowGeo.attributes.position.needsUpdate = true;
+      glowMat.opacity = 0.58 + Math.sin(elapsed * 2.2) * 0.2;
     }
 
     // Subtle living breeze sway on floating Polaroids & banner
