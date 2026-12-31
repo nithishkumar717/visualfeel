@@ -90,6 +90,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   // State
   let config = loadConfig();
   let customPhotoImg = null;
+  let bakedPortraitData = null;
   let started = false;
   let paused = false;
   let simTime = 0;
@@ -390,6 +391,36 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
     return group;
   }
 
+  // Build real 3D lily flower-pixel portrait from baked portrait.json
+  function buildBakedPortraitSculpture(data, seed = 44) {
+    const r = rand(seed);
+    const kinds = { wine: [], red: [], pink: [], pearl: [] };
+    const mapKind = ["wine", "red", "pink", "pearl"];
+    const group = new THREE.Group();
+
+    const arr = data && Array.isArray(data.d) ? data.d : [];
+    for (let i = 0; i < arr.length; i++) {
+      const [px, py, pz, bright, kIdx] = arr[i];
+      const kind = mapKind[kIdx] || "pink";
+      kinds[kind].push({
+        p: [px, py, pz],
+        n: [(r() - 0.5) * 0.28, (r() - 0.5) * 0.28, 0.96],
+        s: FLOWER_SIZE * (kind === "pearl" ? 0.68 : 0.78) * (0.85 + 0.3 * r()),
+        k: bright,
+        d: Math.min(1, Math.max(0, 0.35 - py) / 4.4)
+      });
+    }
+
+    for (const k in kinds) {
+      if (!kinds[k].length) continue;
+      group.add(
+        cluster(LILY, 5, COLOURS[k], kinds[k]),
+        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
+      );
+    }
+    return group;
+  }
+
   // ---------------------------------------------------------------------------
   // SCENE ASSEMBLY
   // ---------------------------------------------------------------------------
@@ -404,18 +435,24 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
 
   function rebuildSculptures() {
     sculptures.forEach((g) => scene.remove(g));
+    const portraitNode = customPhotoImg
+      ? buildPortraitSculpture(customPhotoImg, 44)
+      : bakedPortraitData
+        ? buildBakedPortraitSculpture(bakedPortraitData, 44)
+        : null;
+
     sculptures = [
       sampleTextSculpture(config.titleText, 21),
       buildHeartSculpture(33),
-      customPhotoImg
-        ? buildPortraitSculpture(customPhotoImg, 44)
-        : sampleTextSculpture(config.closingText, 55),
+      ...(portraitNode ? [portraitNode] : []),
+      sampleTextSculpture(config.closingText, 55),
       sampleTextSculpture("MY FAV PERSON", 66)
     ];
     activeLabels = [
       config.titleText.toUpperCase(),
       "3D FLOWER HEART",
-      customPhotoImg ? "3D FLOWER PORTRAIT" : config.closingText.toUpperCase(),
+      ...(portraitNode ? ["NITHYASHREE"] : []),
+      config.closingText.toUpperCase(),
       "MY FAV PERSON"
     ];
     sculptures.forEach((g) => {
@@ -848,9 +885,23 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
     }
   });
 
-  // Boot
+  // Boot (load baked 3D flower-pixel portrait automatically)
   rebuildSculptures();
   updateDots();
   showQuote(0);
   renderer.setAnimationLoop(draw);
+
+  fetch("./portrait.json")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && Array.isArray(data.d) && data.d.length) {
+        bakedPortraitData = data;
+        photoStatus.textContent = `Baked 3D portrait active (${data.d.length} flowers)`;
+        rebuildSculptures();
+        updateDots();
+      }
+    })
+    .catch(() => {
+      // gracefully continue without baked portrait if missing
+    });
 })();
