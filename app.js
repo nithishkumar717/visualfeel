@@ -1,18 +1,42 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
 
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "fav_person_flowers_3d_v1";
-  const PARTICLE_COUNT = 22000;
-  const SCENE_COUNT = 5;
-  const SCENE_HOLD_MS = 6800;
-  const MORPH_MS = 2350;
+  const STORAGE_KEY = "nithyashree_flowers_3d_v3";
+  const LOOP_SECONDS = 12;
+  const FLOWER_SIZE = 0.095;
+  const GLOW = 0.3;
+  const DEEP = -16;
+
+  // HDR RGB triples [base, middle, tip] for UnrealBloomPass
+  const COLOURS = {
+    red:   [[0.10, 0.004, 0.018], [0.62, 0.022, 0.055], [1.28, 0.16, 0.15]],
+    pink:  [[0.16, 0.02, 0.05],   [0.82, 0.10, 0.18],   [1.42, 0.52, 0.44]],
+    pearl: [[0.30, 0.12, 0.09],   [1.08, 0.68, 0.52],   [1.82, 1.38, 1.08]],
+    wine:  [[0.02, 0.002, 0.007], [0.12, 0.008, 0.02],  [0.32, 0.04, 0.05]],
+    glow:  [[0.70, 0.07, 0.07],   [1.48, 0.64, 0.48],   [2.35, 1.72, 1.38]],
+    gold:  [[0.90, 0.25, 0.18],   [1.72, 1.08, 0.76],   [2.45, 1.92, 1.42]]
+  };
+
+  // Cinematic camera curve: front view -> rise & tilt 90° -> dive into glowing flower -> emerge at next 3D sculpture
+  const CAMERA = [
+    { t: 0.00, y: -1.45, far: 11.2, tilt: 4 },
+    { t: 0.16, y: -1.45, far: 10.6, tilt: 5 },
+    { t: 0.28, y: -0.35, far: 6.8,  tilt: 38 },
+    { t: 0.36, y: 0.12,  far: 3.1,  tilt: 84 },
+    { t: 0.42, y: 0.00,  far: 0.1,  tilt: 90 },
+    { t: 0.49, y: -3.20, far: 0.0,  tilt: 90 },  // plunging inside the flower shaft
+    { t: 0.56, y: -16.0, far: 12.8, tilt: 80 },  // next sculpture blooms below
+    { t: 0.66, y: -16.6, far: 11.2, tilt: 34 },
+    { t: 0.76, y: -17.45, far: 10.8, tilt: 6 },
+    { t: 1.00, y: -17.45, far: 10.8, tilt: 4 }
+  ];
 
   const DEFAULT_QUOTES = [
     "Nithyashree, some people feel like sunshine without even trying — you're one of them.",
@@ -34,7 +58,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     quotes: [...DEFAULT_QUOTES]
   };
 
-  // DOM references
+  // DOM
   const webglRoot = document.getElementById("webglRoot");
   const introOverlay = document.getElementById("introOverlay");
   const startBtn = document.getElementById("startBtn");
@@ -53,7 +77,6 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
   const sceneLabel = document.getElementById("sceneLabel");
   const brandTag = document.getElementById("brandTag");
 
-  // Drawer inputs
   const nameInput = document.getElementById("nameInput");
   const titleInput = document.getElementById("titleInput");
   const closingInput = document.getElementById("closingInput");
@@ -67,24 +90,22 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
   // State
   let config = loadConfig();
   let customPhotoImg = null;
-  let currentScene = 0;
-  let nextScene = 0;
-  let morphing = false;
-  let phaseElapsed = 0;
   let started = false;
   let paused = false;
+  let simTime = 0;
+  let lastPerf = performance.now();
+  let cycleCount = 0;
   let quoteIndex = 0;
   let quoteTimer = 0;
   let codeScrollY = 0;
-  let isUserDragging = false;
-  let dragCooldown = 0;
+  let mouseX = 0;
+  let mouseY = 0;
 
   // Ambient Web Audio state
   let audioCtx = null;
   let audioEnabled = false;
   let chimeTimer = null;
 
-  // Hide customize button when sharing clean link (?view=1)
   if (new URLSearchParams(window.location.search).get("view") === "1") {
     customizeBtn.style.display = "none";
   }
@@ -111,360 +132,121 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }
 
   // ---------------------------------------------------------------------------
-  // 1. THREE.JS SCENE, RENDERER, CAMERA, LIGHTING & UNREAL BLOOM POST-PROCESSING
+  // THREE.JS RENDERER, HDR HALF-FLOAT COMPOSER & UNREAL BLOOM
   // ---------------------------------------------------------------------------
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#050103");
-  scene.fog = new THREE.FogExp2("#080105", 0.022);
-
-  const camera = new THREE.PerspectiveCamera(
-    52,
-    window.innerWidth / window.innerHeight,
-    0.1,
-    180
-  );
-  camera.position.set(0, 1.8, 22);
-
-  const renderer = new THREE.WebGLRenderer({
-    antialias: true,
-    powerPreference: "high-performance"
-  });
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 0.82;
   webglRoot.appendChild(renderer.domElement);
 
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.055;
-  controls.enablePan = false;
-  controls.minDistance = 8;
-  controls.maxDistance = 38;
-  controls.target.set(0, 0.2, 0);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0.004, 0.001, 0.002);
 
-  controls.addEventListener("start", () => {
-    isUserDragging = true;
-    dragCooldown = 4.0;
-  });
-  controls.addEventListener("end", () => {
-    isUserDragging = false;
-  });
+  const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.02, 85);
 
-  // UnrealBloomPass composer (cinematic glowing HDR aesthetic)
-  const composer = new EffectComposer(renderer);
+  const renderTarget = new THREE.WebGLRenderTarget(4, 4, {
+    type: THREE.HalfFloatType,
+    samples: 4
+  });
+  const composer = new EffectComposer(renderer, renderTarget);
   composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(
-    new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.92, // strength
-    0.58, // radius
-    0.18  // threshold
-  );
+  const bloomPass = new UnrealBloomPass(new THREE.Vector2(4, 4), GLOW, 0.72, 0.68);
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
 
-  // 3D Lighting for real curved petals & hero lotus
-  const ambientLight = new THREE.AmbientLight(0xffb8cc, 0.55);
-  scene.add(ambientLight);
-
-  const coreLight = new THREE.PointLight(0xffe1a8, 26, 36, 1.4);
-  coreLight.position.set(0, 4.6, 1.5);
-  scene.add(coreLight);
-
-  const crimsonRim = new THREE.PointLight(0xff245c, 22, 40, 1.5);
-  crimsonRim.position.set(-9, -3, -6);
-  scene.add(crimsonRim);
-
-  const goldRim = new THREE.PointLight(0xf6c970, 18, 40, 1.5);
-  goldRim.position.set(9, 2, -6);
-  scene.add(goldRim);
+  let wide = 1;
+  function resize() {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    wide = Math.max(1, 0.82 / camera.aspect);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setPixelRatio(renderer.getPixelRatio());
+    composer.setSize(window.innerWidth, window.innerHeight);
+  }
+  window.addEventListener("resize", resize);
+  resize();
 
   // ---------------------------------------------------------------------------
-  // 2. REAL 3D HERO LOTUS FLOWER WITH GLOWING FIBER-OPTIC GOLD STAMENS
+  // BUILDERS: GLOWING CENTERPIECE FLOWER, SHAFT, TEXT, HEART & PORTRAIT
   // ---------------------------------------------------------------------------
-  const heroFlower = new THREE.Group();
-  heroFlower.position.set(0, 5.1, 0);
-  scene.add(heroFlower);
+  const sun = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
 
-  function createCurvedPetalGeometry(length = 1.65, width = 0.56) {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, 0);
-    shape.bezierCurveTo(width, length * 0.25, width * 0.9, length * 0.78, 0, length);
-    shape.bezierCurveTo(-width * 0.9, length * 0.78, -width, length * 0.25, 0, 0);
-
-    const geom = new THREE.ShapeGeometry(shape, 14);
-    const pos = geom.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const px = pos.getX(i);
-      const py = pos.getY(i);
-      const t = py / length;
-      // Cupped upward lotus curve
-      const pz = Math.pow(t, 1.8) * 0.55 - (px * px) * 0.42;
-      pos.setZ(i, pz);
-    }
-    geom.computeVertexNormals();
-    return geom;
-  }
-
-  const outerPetalGeo = createCurvedPetalGeometry(2.05, 0.72);
-  const innerPetalGeo = createCurvedPetalGeometry(1.45, 0.54);
-
-  const outerPetalMat = new THREE.MeshStandardMaterial({
-    color: 0xffbfd0,
-    emissive: 0xff5e8c,
-    emissiveIntensity: 0.72,
-    roughness: 0.25,
-    metalness: 0.08,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.86
-  });
-
-  const innerPetalMat = new THREE.MeshStandardMaterial({
-    color: 0xfff3f0,
-    emissive: 0xffe4b8,
-    emissiveIntensity: 0.95,
-    roughness: 0.2,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.94
-  });
-
-  for (let i = 0; i < 12; i++) {
-    const p = new THREE.Mesh(outerPetalGeo, outerPetalMat);
-    p.rotation.y = (i / 12) * Math.PI * 2;
-    p.rotation.x = 1.18;
-    heroFlower.add(p);
-  }
-  for (let i = 0; i < 8; i++) {
-    const p = new THREE.Mesh(innerPetalGeo, innerPetalMat);
-    p.rotation.y = (i / 8) * Math.PI * 2 + 0.38;
-    p.rotation.x = 0.82;
-    heroFlower.add(p);
-  }
-
-  // Luminous glowing pearl core
-  const coreMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.42, 24, 24),
-    new THREE.MeshBasicMaterial({ color: 0xfff7dc })
-  );
-  coreMesh.position.y = 0.14;
-  heroFlower.add(coreMesh);
-
-  // 72 curved 3D golden fiber-optic stamens shooting upwards with glowing tips
-  const tipPositions = [];
-  const tipColors = [];
-  const stamenGroup = new THREE.Group();
-  heroFlower.add(stamenGroup);
-
-  for (let i = 0; i < 72; i++) {
-    const goldenAngle = i * 2.399963229728653;
-    const rad = Math.sqrt(i / 72) * 1.45;
-    const height = 2.0 + Math.cos((rad / 1.45) * Math.PI * 0.5) * 1.7 + Math.random() * 0.55;
-    const curve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(Math.cos(goldenAngle) * 0.16, 0.12, Math.sin(goldenAngle) * 0.16),
-      new THREE.Vector3(Math.cos(goldenAngle) * rad * 0.45, height * 0.58, Math.sin(goldenAngle) * rad * 0.45),
-      new THREE.Vector3(Math.cos(goldenAngle) * rad, height, Math.sin(goldenAngle) * rad)
+  function buildGlowingFlower() {
+    const g = new THREE.Group();
+    const one = [{ p: [0, 0, 0], n: [0, 1, 0], s: 0.82, k: 1 }];
+    g.add(
+      cluster(PETALS, 12, COLOURS.glow, one, { edge: 0.82, sway: 0.03 }),
+      cluster(CROWN, 10, COLOURS.gold, one, { edge: 0, sway: 0.036 })
     );
-    const pts = curve.getPoints(14);
-    const lGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const lMat = new THREE.LineBasicMaterial({
-      color: i % 3 === 0 ? 0xfff2cc : 0xffd085,
-      transparent: true,
-      opacity: 0.42
-    });
-    stamenGroup.add(new THREE.Line(lGeo, lMat));
-
-    const end = pts[pts.length - 1];
-    tipPositions.push(end.x, end.y, end.z);
-    const c = new THREE.Color().setHSL(0.11 + Math.random() * 0.04, 0.9, 0.88);
-    tipColors.push(c.r, c.g, c.b);
+    return g;
   }
 
-  const tipsGeo = new THREE.BufferGeometry();
-  tipsGeo.setAttribute("position", new THREE.Float32BufferAttribute(tipPositions, 3));
-  tipsGeo.setAttribute("color", new THREE.Float32BufferAttribute(tipColors, 3));
-  const tipsMat = new THREE.PointsMaterial({
-    size: 0.18,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.96,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  stamenGroup.add(new THREE.Points(tipsGeo, tipsMat));
-
-  // ---------------------------------------------------------------------------
-  // 3. FLOATING 3D TUMBLING ROSE PETALS (InstancedMesh)
-  // ---------------------------------------------------------------------------
-  const PETAL_INSTANCES = 190;
-  const floatingPetalGeo = createCurvedPetalGeometry(0.42, 0.18);
-  const floatingPetalMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: 0xd92652,
-    emissiveIntensity: 0.45,
-    roughness: 0.35,
-    metalness: 0.08,
-    side: THREE.DoubleSide
-  });
-
-  const petalField = new THREE.InstancedMesh(floatingPetalGeo, floatingPetalMat, PETAL_INSTANCES);
-  const petalData = [];
-  const dummy = new THREE.Object3D();
-  const tempColor = new THREE.Color();
-
-  for (let i = 0; i < PETAL_INSTANCES; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const radius = 5.5 + Math.random() * 21;
-    petalData.push({
-      radius,
-      theta,
-      y: (Math.random() - 0.5) * 19,
-      speedY: 0.25 + Math.random() * 0.55,
-      orbitSpeed: (Math.random() * 0.18 + 0.05) * (i % 2 === 0 ? 1 : -1),
-      rotX: Math.random() * Math.PI * 2,
-      rotY: Math.random() * Math.PI * 2,
-      rotZ: Math.random() * Math.PI * 2,
-      spinX: (Math.random() - 0.5) * 1.4,
-      spinY: (Math.random() - 0.5) * 1.4,
-      scale: 0.65 + Math.random() * 1.1
-    });
-
-    const hueRoll = Math.random();
-    if (hueRoll < 0.45) tempColor.set("#c91d4a");
-    else if (hueRoll < 0.78) tempColor.set("#ff6e93");
-    else if (hueRoll < 0.92) tempColor.set("#ffd4df");
-    else tempColor.set("#f7d488");
-    petalField.setColorAt(i, tempColor);
-  }
-  petalField.instanceColor.needsUpdate = true;
-  scene.add(petalField);
-
-  // Deep-space golden stardust halo
-  const starCount = 1200;
-  const starPos = new Float32Array(starCount * 3);
-  const starCol = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i++) {
-    const r = 18 + Math.random() * 44;
-    const th = Math.random() * Math.PI * 2;
-    const ph = Math.acos(2 * Math.random() - 1);
-    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
-    starPos[i * 3 + 1] = r * Math.cos(ph);
-    starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
-
-    const sc = Math.random() < 0.55 ? new THREE.Color("#f6d591") : new THREE.Color("#ffbfd0");
-    starCol[i * 3] = sc.r;
-    starCol[i * 3 + 1] = sc.g;
-    starCol[i * 3 + 2] = sc.b;
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-  starGeo.setAttribute("color", new THREE.BufferAttribute(starCol, 3));
-  const starMat = new THREE.PointsMaterial({
-    size: 0.16,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.72,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const starField = new THREE.Points(starGeo, starMat);
-  scene.add(starField);
-
-  // ---------------------------------------------------------------------------
-  // 4. GPU-ACCELERATED GLSL MORPHING 3D PARTICLE SCULPTURE (22,000 POINTS!)
-  // ---------------------------------------------------------------------------
-  const vertexShader = /* glsl */ `
-    attribute vec3 aTarget;
-    attribute vec3 aColorA;
-    attribute vec3 aColorB;
-    attribute float aSize;
-    attribute float aSeed;
-
-    uniform float uTime;
-    uniform float uMorph;
-    uniform float uBeat;
-    uniform float uPixelRatio;
-
-    varying vec3 vColor;
-    varying float vAlpha;
-
-    void main() {
-      // Smooth cubic ease
-      float t = uMorph * uMorph * (3.0 - 2.0 * uMorph);
-      vec3 pos = mix(position, aTarget, t);
-
-      // Dramatic swirling curl turbulence during morph transitions
-      float swirl = sin(t * 3.14159265);
-      float angle = swirl * (2.6 + aSeed * 1.9);
-      float cs = cos(angle);
-      float sn = sin(angle);
-      pos.xz = mat2(cs, -sn, sn, cs) * pos.xz;
-      pos += vec3(
-        sin(uTime * 1.8 + aSeed * 14.0),
-        cos(uTime * 1.5 + aSeed * 11.0),
-        sin(uTime * 1.3 + aSeed * 19.0)
-      ) * swirl * 2.4;
-
-      // Subtle living breathing motion + heartbeat pulse
-      pos *= uBeat;
-      pos.y += sin(uTime * 1.2 + aSeed * 6.28) * 0.08;
-      pos.x += cos(uTime * 0.9 + aSeed * 6.28) * 0.05;
-
-      vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
-      gl_Position = projectionMatrix * mvPosition;
-
-      float dist = max(1.0, -mvPosition.z);
-      gl_PointSize = clamp(aSize * uPixelRatio * (185.0 / dist), 1.5, 42.0);
-
-      vColor = mix(aColorA, aColorB, t);
-      float twinkle = 0.8 + 0.2 * sin(uTime * 3.0 + aSeed * 31.4);
-      vAlpha = twinkle;
+  function buildWayDownShaft() {
+    const r = rand(12);
+    const items = [];
+    for (let i = 0; i < 1500; i++) {
+      const f = r();
+      const a = r() * Math.PI * 2;
+      const far = 0.35 + 1.72 * Math.pow(f, 0.6);
+      items.push({
+        p: [Math.cos(a) * far, -0.15 - f * 8, Math.sin(a) * far],
+        n: [-Math.cos(a), 0.8, -Math.sin(a)],
+        s: 0.1 + 0.16 * r(),
+        k: 0.52 * (1 - f) + 0.06
+      });
     }
-  `;
+    const g = new THREE.Group();
+    g.add(
+      cluster(LILY, 5, COLOURS.red, items),
+      cluster(LILY_THREADS, 4, COLOURS.gold, items, { edge: 0 })
+    );
+    return g;
+  }
 
-  const fragmentShader = /* glsl */ `
-    varying vec3 vColor;
-    varying float vAlpha;
+  // Turn sampled (position, normal) points into a multi-colour InstancedMesh 3D flower group
+  function buildFlowerGroup(pts, norms, seed = 11, sizeScale = 1) {
+    const r = rand(seed);
+    const kinds = { red: [], pink: [], pearl: [], wine: [] };
+    const g = new THREE.Group();
 
-    void main() {
-      vec2 uv = gl_PointCoord - vec2(0.5);
-      float d = length(uv);
-      if (d > 0.5) discard;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const n = norms[i];
+      const e = r();
+      const kind = e < 0.04 ? "pearl" : e < 0.19 ? "pink" : e < 0.28 ? "wine" : "red";
+      const light = 0.085 + 0.96 * Math.max(0, n[0] * sun.x + n[1] * sun.y + n[2] * sun.z);
 
-      // Soft luminous flower-spark core with crisp center glow
-      float glow = pow(max(0.0, 1.0 - d * 2.0), 2.15);
-      vec3 finalCol = mix(vColor, vec3(1.0, 0.96, 0.9), smoothstep(0.22, 0.0, d) * 0.72);
-      gl_FragColor = vec4(finalCol, glow * vAlpha * 0.92);
+      kinds[kind].push({
+        p,
+        n: [n[0] + (r() - 0.5) * 0.5, n[1] + (r() - 0.5) * 0.5, n[2] + (r() - 0.5) * 0.5],
+        s: FLOWER_SIZE * sizeScale * (0.78 + 0.52 * r()) * (kind === "pearl" ? 1.24 : 1),
+        k: light * (0.82 + 0.4 * r()),
+        d: Math.min(1, Math.max(0, 0.25 - p[1]) / 4.4 + r() * 0.05)
+      });
     }
-  `;
 
-  const morphMat = new THREE.ShaderMaterial({
-    vertexShader,
-    fragmentShader,
-    uniforms: {
-      uTime: { value: 0 },
-      uMorph: { value: 0 },
-      uBeat: { value: 1 },
-      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
-    },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
+    for (const k in kinds) {
+      if (!kinds[k].length) continue;
+      g.add(
+        cluster(LILY, 5, COLOURS[k], kinds[k]),
+        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
+      );
+    }
+    return g;
+  }
 
-  // Shape generators returning { positions: Float32Array, colors: Float32Array }
-  function sampleTextShape3D(rawText, paletteMode = "crimson") {
+  // Generate extruded 3D text surface points (with real front & back normals)
+  function sampleTextSculpture(rawText, seed = 21) {
     const text = (rawText || "NITHYASHREE").trim().toUpperCase();
     const off = document.createElement("canvas");
-    const ow = 1024;
-    const oh = 360;
+    const ow = 980;
+    const oh = 400;
     off.width = ow;
     off.height = oh;
     const g = off.getContext("2d");
@@ -481,13 +263,13 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     else if (words.length === 2 && text.length > 9) lines = [words[0], words[1]];
     else lines = [text];
 
-    const baseSize = lines.length === 3 ? 112 : lines.length === 2 ? 142 : 158;
+    const baseSize = lines.length === 3 ? 116 : lines.length === 2 ? 150 : 162;
     g.font = `900 ${baseSize}px Inter, Arial Black, sans-serif`;
     const maxW = Math.max(...lines.map((l) => g.measureText(l).width));
     const fontSize = maxW > ow - 70 ? Math.floor(baseSize * ((ow - 70) / maxW)) : baseSize;
     g.font = `900 ${fontSize}px Inter, Arial Black, sans-serif`;
 
-    const gap = fontSize * 0.96;
+    const gap = fontSize * 0.98;
     const startY = oh / 2 - ((lines.length - 1) * gap) / 2;
     lines.forEach((line, i) => g.fillText(line, ow / 2, startY + i * gap));
 
@@ -499,278 +281,209 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
       }
     }
 
-    const positions = new Float32Array(PARTICLE_COUNT * 3);
-    const colors = new Float32Array(PARTICLE_COUNT * 3);
-    const col = new THREE.Color();
+    const r = rand(seed);
+    const pts = [];
+    const norms = [];
+    const count = 3400;
+    const spanX = 5.4;
+    const spanY = 2.65;
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      if (i < PARTICLE_COUNT * 0.94 && valid.length) {
-        const pick = valid[Math.floor(Math.random() * valid.length)];
-        const wx = ((pick[0] - ow / 2) / ow) * 19.5 + (Math.random() - 0.5) * 0.14;
-        const wy = -((pick[1] - oh / 2) / oh) * 7.1 - 0.5 + (Math.random() - 0.5) * 0.14;
-        const wz = (Math.random() - 0.5) * 1.45;
-        positions[i * 3] = wx;
-        positions[i * 3 + 1] = wy;
-        positions[i * 3 + 2] = wz;
+    for (let i = 0; i < count; i++) {
+      if (!valid.length) break;
+      const pick = valid[Math.floor(r() * valid.length)];
+      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.04;
+      const py = -((pick[1] - oh / 2) / oh) * spanY - 1.55 + (r() - 0.5) * 0.04;
+      const back = i % 4 === 0;
+      const pz = back ? -0.18 - r() * 0.14 : 0.08 + r() * 0.18;
 
-        const r = Math.random();
-        if (paletteMode === "gold") {
-          if (r < 0.35) col.set("#f7d58b");
-          else if (r < 0.7) col.set("#ff89a6");
-          else col.set("#fff4eb");
-        } else {
-          if (r < 0.34) col.set("#e62458");
-          else if (r < 0.68) col.set("#ff6e93");
-          else if (r < 0.9) col.set("#ffd1de");
-          else col.set("#ffe8b0");
-        }
-      } else {
-        // Orbiting halo sparks around the text
-        const a = Math.random() * Math.PI * 2;
-        const rad = 6 + Math.random() * 8;
-        positions[i * 3] = Math.cos(a) * rad;
-        positions[i * 3 + 1] = (Math.random() - 0.5) * 8;
-        positions[i * 3 + 2] = Math.sin(a) * rad * 0.6;
-        col.set("#ffd98f");
-      }
-      colors[i * 3] = col.r;
-      colors[i * 3 + 1] = col.g;
-      colors[i * 3 + 2] = col.b;
+      pts.push([px, py, pz]);
+      norms.push([
+        (r() - 0.5) * 0.35,
+        0.15 + (r() - 0.5) * 0.3,
+        back ? -0.85 : 0.92
+      ]);
     }
-
-    return { positions, colors };
+    return buildFlowerGroup(pts, norms, seed, lines.length === 1 ? 0.95 : 1.0);
   }
 
-  // True 3D parametric volumetric heart sculpture
-  function sampleHeartShape3D() {
-    const positions = new Float32Array(PARTICLE_COUNT * 3);
-    const colors = new Float32Array(PARTICLE_COUNT * 3);
-    const col = new THREE.Color();
+  // True 3D volumetric parametric heart with outward-pointing normals
+  function buildHeartSculpture(seed = 33) {
+    const r = rand(seed);
+    const pts = [];
+    const norms = [];
+    const count = 3300;
+    const s = 0.125;
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      if (i < PARTICLE_COUNT * 0.9) {
-        const t = Math.random() * Math.PI * 2;
-        const shell = Math.pow(Math.random(), 0.38);
-        const hx = 16 * Math.pow(Math.sin(t), 3) * shell;
-        const hy = (
-          13 * Math.cos(t) -
-          5 * Math.cos(2 * t) -
-          2 * Math.cos(3 * t) -
-          Math.cos(4 * t)
-        ) * shell;
+    for (let i = 0; i < count; i++) {
+      const t = r() * Math.PI * 2;
+      const f = Math.pow(r(), 0.42);
+      const hx = 16 * Math.pow(Math.sin(t), 3) * f;
+      const hy = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * f;
+      const dome = Math.sqrt(Math.max(0.02, 1 - f * f * 0.85)) * 6.5;
+      const front = r() < 0.72;
+      const hz = front ? dome : -dome * 0.88;
 
-        // Smooth rounded 3D front/back heart volume
-        const thickness = Math.sqrt(Math.max(0, 1 - shell * shell * 0.72)) * 4.4;
-        const z = (Math.random() < 0.5 ? 1 : -1) * thickness * (0.35 + Math.random() * 0.65);
+      pts.push([hx * s, hy * s - 1.85, hz * s * 0.85]);
 
-        positions[i * 3] = hx * 0.42;
-        positions[i * 3 + 1] = hy * 0.42 - 0.5;
-        positions[i * 3 + 2] = z * 0.88;
-
-        const r = Math.random();
-        if (shell > 0.82) col.set(r < 0.4 ? "#ffd6e2" : "#ff4575");
-        else if (r < 0.35) col.set("#c91442");
-        else if (r < 0.72) col.set("#ff4f7f");
-        else if (r < 0.9) col.set("#ff9eb8");
-        else col.set("#ffe6a8");
-      } else {
-        // Golden orbital ring around the heart
-        const a = Math.random() * Math.PI * 2;
-        const r = 7.4 + (Math.random() - 0.5) * 0.8;
-        positions[i * 3] = Math.cos(a) * r;
-        positions[i * 3 + 1] = Math.sin(a * 2) * 0.8 - 0.6;
-        positions[i * 3 + 2] = Math.sin(a) * r;
-        col.set("#f7d58b");
-      }
-      colors[i * 3] = col.r;
-      colors[i * 3 + 1] = col.g;
-      colors[i * 3 + 2] = col.b;
+      const nx = hx * 0.08;
+      const ny = hy * 0.08;
+      const nz = front ? 0.92 : -0.92;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      norms.push([nx / len, ny / len, nz / len]);
     }
 
-    return { positions, colors };
+    return buildFlowerGroup(pts, norms, seed, 1.06);
   }
 
-  // 3D Mathematical Blooming Lotus Rose OR Uploaded Photo 3D Relief Portrait
-  function sampleLotusOrPortrait3D() {
-    const positions = new Float32Array(PARTICLE_COUNT * 3);
-    const colors = new Float32Array(PARTICLE_COUNT * 3);
-    const col = new THREE.Color();
+  // Optional 3D Flower-Mosaic Portrait when user uploads her photo in Settings
+  function buildPortraitSculpture(img, seed = 44) {
+    const off = document.createElement("canvas");
+    const grid = 128;
+    off.width = grid;
+    off.height = grid;
+    const g = off.getContext("2d");
+    const side = Math.min(img.width, img.height);
+    g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, grid, grid);
+    const data = g.getImageData(0, 0, grid, grid).data;
 
-    if (customPhotoImg) {
-      const off = document.createElement("canvas");
-      const grid = 148;
-      off.width = grid;
-      off.height = grid;
-      const g = off.getContext("2d");
-      const side = Math.min(customPhotoImg.width, customPhotoImg.height);
-      const sx = (customPhotoImg.width - side) / 2;
-      const sy = (customPhotoImg.height - side) / 2;
-      g.drawImage(customPhotoImg, sx, sy, side, side, 0, 0, grid, grid);
-      const data = g.getImageData(0, 0, grid, grid).data;
+    const r = rand(seed);
+    const kinds = { red: [], pink: [], pearl: [], wine: [] };
+    const group = new THREE.Group();
 
-      let ptr = 0;
-      let attempts = 0;
-      while (ptr < PARTICLE_COUNT && attempts < PARTICLE_COUNT * 6) {
-        attempts++;
-        const x = Math.floor(Math.random() * grid);
-        const y = Math.floor(Math.random() * grid);
-        const nx = (x / grid - 0.5) * 2;
-        const ny = (y / grid - 0.5) * 2;
-        if (Math.hypot(nx, ny) > 0.96) continue;
+    let placed = 0;
+    let tries = 0;
+    while (placed < 3200 && tries < 24000) {
+      tries++;
+      const x = Math.floor(r() * grid);
+      const y = Math.floor(r() * grid);
+      const dx = (x / grid - 0.5) * 2;
+      const dy = (y / grid - 0.5) * 2;
+      if (Math.hypot(dx, dy) > 0.96) continue;
 
-        const idx = (y * grid + x) * 4;
-        const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
-        if (Math.random() > lum * 0.92 + 0.12) continue;
+      const idx = (y * grid + x) * 4;
+      const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+      const kind = lum > 0.72 ? "pearl" : lum > 0.48 ? "pink" : lum > 0.24 ? "red" : "wine";
+      const px = dx * 2.15;
+      const py = -dy * 2.15 - 1.8;
+      const pz = (lum - 0.35) * 0.65;
 
-        positions[ptr * 3] = nx * 6.5;
-        positions[ptr * 3 + 1] = -ny * 6.5 - 0.4;
-        positions[ptr * 3 + 2] = (lum - 0.35) * 3.4;
-
-        // Rose-tinted luminous portrait grading
-        col.setRGB(
-          Math.min(1, lum * 1.15 + 0.18),
-          Math.min(1, lum * 0.85 + 0.08),
-          Math.min(1, lum * 0.9 + 0.12)
-        );
-        colors[ptr * 3] = col.r;
-        colors[ptr * 3 + 1] = col.g;
-        colors[ptr * 3 + 2] = col.b;
-        ptr++;
-      }
-      return { positions, colors };
+      kinds[kind].push({
+        p: [px, py, pz],
+        n: [(r() - 0.5) * 0.3, (r() - 0.5) * 0.3, 0.95],
+        s: FLOWER_SIZE * (0.72 + lum * 0.48),
+        k: 0.45 + lum * 0.95,
+        d: Math.min(1, Math.max(0, 0.25 - py) / 4.4)
+      });
+      placed++;
     }
 
-    // Mathematical 3D Blooming Rose / Lotus Surface
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      const u = (i / PARTICLE_COUNT) * Math.PI * 22;
-      const v = i / PARTICLE_COUNT;
-      const petalMod = 0.55 + 0.45 * Math.sin(u * 5.0 / 22.0 * Math.PI * 2);
-      const r = Math.sqrt(v) * 7.2 * (0.72 + 0.34 * Math.cos(u * 0.25));
-      const height = (1.0 - v) * 3.2 - Math.cos(r * 0.9) * 1.25 + petalMod * 0.85;
-
-      positions[i * 3] = Math.cos(u) * r;
-      positions[i * 3 + 1] = height - 1.4;
-      positions[i * 3 + 2] = Math.sin(u) * r;
-
-      if (v < 0.14) col.set("#fff0bf");
-      else if (v < 0.36) col.set("#ffd1df");
-      else if (v < 0.68) col.set("#ff5e8a");
-      else col.set("#b3123f");
-
-      colors[i * 3] = col.r;
-      colors[i * 3 + 1] = col.g;
-      colors[i * 3 + 2] = col.b;
+    for (const k in kinds) {
+      if (!kinds[k].length) continue;
+      group.add(
+        cluster(LILY, 5, COLOURS[k], kinds[k]),
+        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
+      );
     }
-
-    return { positions, colors };
+    return group;
   }
 
-  let shapeLibrary = [];
-  let particleSystem = null;
-  let particleGeo = null;
+  // ---------------------------------------------------------------------------
+  // SCENE ASSEMBLY
+  // ---------------------------------------------------------------------------
+  const heroTop = buildGlowingFlower();
+  const heroBottom = buildGlowingFlower();
+  heroBottom.position.y = DEEP;
+  const shaft = buildWayDownShaft();
+  scene.add(heroTop, heroBottom, shaft);
 
-  function buildAllShapes() {
-    shapeLibrary = [
-      sampleTextShape3D(config.titleText, "crimson"),
-      sampleHeartShape3D(),
-      sampleLotusOrPortrait3D(),
-      sampleTextShape3D(config.closingText, "gold"),
-      sampleTextShape3D("MY FAV PERSON", "crimson")
+  let sculptures = [];
+  let activeLabels = [];
+
+  function rebuildSculptures() {
+    sculptures.forEach((g) => scene.remove(g));
+    sculptures = [
+      sampleTextSculpture(config.titleText, 21),
+      buildHeartSculpture(33),
+      customPhotoImg
+        ? buildPortraitSculpture(customPhotoImg, 44)
+        : sampleTextSculpture(config.closingText, 55),
+      sampleTextSculpture("MY FAV PERSON", 66)
     ];
-
-    if (!particleGeo) {
-      particleGeo = new THREE.BufferGeometry();
-      const seeds = new Float32Array(PARTICLE_COUNT);
-      const sizes = new Float32Array(PARTICLE_COUNT);
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        seeds[i] = Math.random();
-        sizes[i] = 0.2 + Math.random() * 0.42;
-      }
-
-      particleGeo.setAttribute("position", new THREE.BufferAttribute(shapeLibrary[0].positions.slice(), 3));
-      particleGeo.setAttribute("aTarget", new THREE.BufferAttribute(shapeLibrary[0].positions.slice(), 3));
-      particleGeo.setAttribute("aColorA", new THREE.BufferAttribute(shapeLibrary[0].colors.slice(), 3));
-      particleGeo.setAttribute("aColorB", new THREE.BufferAttribute(shapeLibrary[0].colors.slice(), 3));
-      particleGeo.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
-      particleGeo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
-
-      particleSystem = new THREE.Points(particleGeo, morphMat);
-      scene.add(particleSystem);
-    } else {
-      const targetShape = shapeLibrary[currentScene];
-      particleGeo.attributes.position.array.set(targetShape.positions);
-      particleGeo.attributes.aTarget.array.set(targetShape.positions);
-      particleGeo.attributes.aColorA.array.set(targetShape.colors);
-      particleGeo.attributes.aColorB.array.set(targetShape.colors);
-      particleGeo.attributes.position.needsUpdate = true;
-      particleGeo.attributes.aTarget.needsUpdate = true;
-      particleGeo.attributes.aColorA.needsUpdate = true;
-      particleGeo.attributes.aColorB.needsUpdate = true;
-      morphMat.uniforms.uMorph.value = 0;
-    }
-
+    activeLabels = [
+      config.titleText.toUpperCase(),
+      "3D FLOWER HEART",
+      customPhotoImg ? "3D FLOWER PORTRAIT" : config.closingText.toUpperCase(),
+      "MY FAV PERSON"
+    ];
+    sculptures.forEach((g) => {
+      g.visible = false;
+      scene.add(g);
+    });
+    buildDots();
+    buildCodeStream();
     brandTag.textContent = config.herName.trim()
       ? `FOR ${config.herName.trim().toUpperCase()}`
       : "FOR MY FAV PERSON";
-    buildCodeStream();
-  }
-
-  function startMorphTo(targetIdx) {
-    const dest = (targetIdx + SCENE_COUNT) % SCENE_COUNT;
-    if (dest === currentScene && !morphing) return;
-
-    const fromShape = shapeLibrary[currentScene];
-    const toShape = shapeLibrary[dest];
-
-    particleGeo.attributes.position.array.set(fromShape.positions);
-    particleGeo.attributes.aColorA.array.set(fromShape.colors);
-    particleGeo.attributes.aTarget.array.set(toShape.positions);
-    particleGeo.attributes.aColorB.array.set(toShape.colors);
-
-    particleGeo.attributes.position.needsUpdate = true;
-    particleGeo.attributes.aColorA.needsUpdate = true;
-    particleGeo.attributes.aTarget.needsUpdate = true;
-    particleGeo.attributes.aColorB.needsUpdate = true;
-
-    nextScene = dest;
-    morphing = true;
-    phaseElapsed = 0;
-    morphMat.uniforms.uMorph.value = 0;
-    advanceQuote();
-  }
-
-  // ---------------------------------------------------------------------------
-  // 5. UI, QUOTES, POETIC CODE STREAM & AMBIENT AUDIO
-  // ---------------------------------------------------------------------------
-  function getSceneLabel(idx) {
-    if (idx === 0) return config.titleText.toUpperCase();
-    if (idx === 1) return "3D HEART";
-    if (idx === 2) return customPhotoImg ? "3D PORTRAIT" : "3D LOTUS ROSE";
-    if (idx === 3) return config.closingText.toUpperCase();
-    return "MY FAV PERSON";
   }
 
   function buildDots() {
     sceneDotsEl.innerHTML = "";
-    for (let i = 0; i < SCENE_COUNT; i++) {
+    activeLabels.forEach((label, i) => {
       const btn = document.createElement("button");
-      btn.className = "scene-dot" + (i === currentScene ? " active" : "");
-      btn.setAttribute("aria-label", `Go to scene ${i + 1}`);
+      btn.className = "scene-dot" + (i === cycleCount % sculptures.length ? " active" : "");
+      btn.setAttribute("aria-label", label);
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        startMorphTo(i);
+        cycleCount = i;
+        simTime = 0.01;
+        updateDots();
+        advanceQuote();
       });
       sceneDotsEl.appendChild(btn);
-    }
+    });
   }
 
   function updateDots() {
-    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, i) => {
-      d.classList.toggle("active", i === (morphing ? nextScene : currentScene));
-    });
-    sceneLabel.textContent = getSceneLabel(morphing ? nextScene : currentScene);
+    const idx = cycleCount % sculptures.length;
+    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, i) => d.classList.toggle("active", i === idx));
+    sceneLabel.textContent = activeLabels[idx] || "";
   }
 
+  // Smooth monotone cubic Hermite spline interpolation through CAMERA keyframes
+  function at(key, t) {
+    let i = 0;
+    while (i < CAMERA.length - 2 && t > CAMERA[i + 1].t) i++;
+    const a = CAMERA[i];
+    const b = CAMERA[i + 1];
+    const slope = (j) => {
+      const l = CAMERA[j - 1];
+      const c = CAMERA[j];
+      const n = CAMERA[j + 1];
+      if (!l || !n) return 0;
+      const s = (c[key] - l[key]) / (c.t - l.t);
+      const e = (n[key] - c[key]) / (n.t - c.t);
+      return s * e <= 0 ? 0 : (2 * s * e) / (s + e);
+    };
+    const h = b.t - a.t;
+    const u = (t - a.t) / h;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (
+      (2 * u3 - 3 * u2 + 1) * a[key] +
+      (u3 - 2 * u2 + u) * h * slope(i) +
+      (3 * u2 - 2 * u3) * b[key] +
+      (u3 - u2) * h * slope(i + 1)
+    );
+  }
+
+  const smooth = (a, b, x) => {
+    const v = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return v * v * (3 - 2 * v);
+  };
+
+  // ---------------------------------------------------------------------------
+  // QUOTES, POETIC CODE & AMBIENT CHIMES
+  // ---------------------------------------------------------------------------
   function showQuote(idx) {
     const list = config.quotes.length ? config.quotes : DEFAULT_QUOTES;
     const line = list[idx % list.length].replaceAll("{{name}}", config.herName.trim() || "you");
@@ -800,31 +513,23 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
       .replace(/[^a-z0-9_]+/g, "_");
 
     const lines = [
-      `# --- real-time WebGL + GLSL + UnrealBloomPass`,
+      `# --- 3,400 sculpted 3D flowers, one glowing centerpiece`,
       `def ${fnName}():`,
-      `    particles = 22000`,
-      `    bloom = UnrealBloomPass(strength=0.92)`,
-      `    return morph("${config.titleText.toUpperCase()}", glow=GOLD)`,
+      `    for p, normal in surface("${config.titleText.toUpperCase()}"):`,
+      `        lily(petals=12, threads=7).at(p, facing=normal)`,
+      `    return grow(softly, bloom=GLOW)`,
       ``,
-      `# --- 3D volumetric heart with living pulse`,
-      `def heart_3d(t, shell):`,
+      `# --- a heart is x, y, z and a gentle beat`,
+      `def heart(t, shell):`,
       `    x = 16 * sin(t) ** 3 * shell`,
       `    y = 13*cos(t) - 5*cos(2*t) - 2*cos(3*t)`,
-      `    return bloom_volume(x, y, z=depth(shell))`,
+      `    return inflate(x, y, beat=72)`,
       ``,
-      `# --- why I genuinely like you`,
-      `def good_vibes():`,
-      `    return [`,
-      `        "your laugh fixes heavy days",`,
-      `        "talking to you feels effortless",`,
-      `        "calm energy wherever you go",`,
-      `    ]`,
-      ``,
-      `# --- no proposal, just pure honesty`,
+      `# --- what lives inside every flower`,
       `while True:`,
-      `    camera.orbit(target="${fnName}")`,
-      `    particles.morph(into=hero_lotus)`,
-      `    whisper("${config.closingText.toUpperCase()}")`
+      `    camera.rise()`,
+      `    camera.fall(into=glowing_flower)`,
+      `    light.run_down("${config.closingText.toUpperCase()}")`
     ];
 
     const hi = (text) => {
@@ -893,110 +598,103 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
   }
 
   // ---------------------------------------------------------------------------
-  // 6. MAIN 60FPS WEBGL RENDER LOOP WITH CINEMATIC CAMERA & BLOOM
+  // MAIN LOOP
   // ---------------------------------------------------------------------------
-  const clock = new THREE.Clock();
-  let elapsed = 0;
-
-  function animate() {
-    requestAnimationFrame(animate);
-    const dt = Math.min(clock.getDelta(), 0.05);
+  function draw() {
+    const now = performance.now();
+    const dt = Math.min((now - lastPerf) / 1000, 0.05);
+    lastPerf = now;
 
     if (!paused) {
-      elapsed += dt;
-      morphMat.uniforms.uTime.value = elapsed;
-
       if (started) {
-        phaseElapsed += dt * 1000;
+        const prevCycle = Math.floor(simTime / LOOP_SECONDS);
+        simTime += dt;
+        const newCycle = Math.floor(simTime / LOOP_SECONDS);
+        if (newCycle > prevCycle) {
+          cycleCount = (cycleCount + 1) % sculptures.length;
+          updateDots();
+          advanceQuote();
+        }
         quoteTimer += dt * 1000;
-        if (quoteTimer > 5200) advanceQuote();
-      }
-
-      if (morphing) {
-        const p = Math.min(1, phaseElapsed / MORPH_MS);
-        morphMat.uniforms.uMorph.value = p;
-        // Dramatic cinematic bloom spike during morph!
-        bloomPass.strength = 0.9 + Math.sin(p * Math.PI) * 0.72;
-        if (p >= 1) {
-          currentScene = nextScene;
-          morphing = false;
-          phaseElapsed = 0;
-          morphMat.uniforms.uMorph.value = 0;
-          const cur = shapeLibrary[currentScene];
-          particleGeo.attributes.position.array.set(cur.positions);
-          particleGeo.attributes.aColorA.array.set(cur.colors);
-          particleGeo.attributes.position.needsUpdate = true;
-          particleGeo.attributes.aColorA.needsUpdate = true;
-          updateDots();
-        }
+        if (quoteTimer > 5600) advanceQuote();
       } else {
-        bloomPass.strength = 0.88 + Math.sin(elapsed * 1.6) * 0.08;
-        if (started && phaseElapsed >= SCENE_HOLD_MS) {
-          startMorphTo(currentScene + 1);
-          updateDots();
-        }
+        // Gentle idle showcase behind the welcome card
+        simTime += dt * 0.12;
+        if (simTime > 1.2) simTime = 0;
       }
 
-      // Scrolling poetic code
-      codeScrollY += dt * 17;
+      codeScrollY += dt * 16;
       const halfH = codeStream.scrollHeight / 2;
       if (halfH > 0 && codeScrollY >= halfH) codeScrollY -= halfH;
       codeStream.style.transform = `translateY(-${codeScrollY}px)`;
     }
 
-    // Heartbeat shader pulse on Scene 1
-    const beat = (currentScene === 1 || (morphing && nextScene === 1))
-      ? 1 + Math.pow(Math.max(0, Math.sin(elapsed * 3.1)), 6) * 0.085
-      : 1;
-    morphMat.uniforms.uBeat.value = beat;
+    const t = started ? (simTime % LOOP_SECONDS) / LOOP_SECONDS : 0.04;
+    const inside = t > 0.43;
 
-    // Animate 3D Hero Lotus flower
-    heroFlower.position.y = 5.0 + Math.sin(elapsed * 1.15) * 0.25;
-    heroFlower.rotation.y = elapsed * 0.22;
-    stamenGroup.rotation.y = -elapsed * 0.14;
+    const curIdx = cycleCount % sculptures.length;
+    const nextIdx = (cycleCount + 1) % sculptures.length;
 
-    // Animate floating 3D tumbling petals
-    for (let i = 0; i < PETAL_INSTANCES; i++) {
-      const d = petalData[i];
-      if (!paused) {
-        d.theta += d.orbitSpeed * dt;
-        d.y += d.speedY * dt;
-        if (d.y > 10.5) d.y = -9.5;
-        d.rotX += d.spinX * dt;
-        d.rotY += d.spinY * dt;
+    sculptures.forEach((g, i) => {
+      if (i === curIdx && !inside && t < 0.37) {
+        g.visible = true;
+        g.position.y = 0;
+      } else if (i === nextIdx && inside) {
+        g.visible = true;
+        g.position.y = DEEP;
+      } else {
+        g.visible = false;
       }
-      dummy.position.set(Math.cos(d.theta) * d.radius, d.y, Math.sin(d.theta) * d.radius);
-      dummy.rotation.set(d.rotX, d.rotY, d.rotZ);
-      dummy.scale.setScalar(d.scale);
-      dummy.updateMatrix();
-      petalField.setMatrixAt(i, dummy.matrix);
-    }
-    petalField.instanceMatrix.needsUpdate = true;
+    });
 
-    starField.rotation.y = elapsed * 0.018;
-
-    // Smooth auto-orbit cinematic camera (yields gracefully if user drags!)
-    if (dragCooldown > 0) dragCooldown -= dt;
-    if (!isUserDragging && dragCooldown <= 0 && !paused) {
-      const active = morphing ? nextScene : currentScene;
-      const targetR = active === 1 ? 18.5 : active === 2 ? 19.5 : 21.8;
-      const sweepSpeed = active === 1 ? 0.28 : 0.18;
-      const az = Math.sin(elapsed * sweepSpeed) * 0.65;
-      const elev = active === 2 ? 4.8 + Math.sin(elapsed * 0.25) * 1.2 : 1.6 + Math.cos(elapsed * 0.22) * 1.4;
-
-      const gx = Math.sin(az) * targetR;
-      const gz = Math.cos(az) * targetR;
-      camera.position.x += (gx - camera.position.x) * dt * 1.3;
-      camera.position.y += (elev - camera.position.y) * dt * 1.3;
-      camera.position.z += (gz - camera.position.z) * dt * 1.3;
+    // Heartbeat breathing when heart sculpture is active
+    const heartIdx = 1;
+    if (sculptures[heartIdx].visible) {
+      const beat = 1 + Math.pow(Math.max(0, Math.sin(now * 0.0032)), 6) * 0.055;
+      sculptures[heartIdx].scale.setScalar(beat);
     }
 
-    controls.update();
+    heroTop.visible = t < 0.39;
+    heroBottom.visible = t > 0.34;
+    shaft.visible = t > 0.31 && t < 0.48;
+
+    const light = inside ? smooth(0.68, 0.88, t) * 1.12 : 1.12;
+    scene.traverse((o) => {
+      if (o.material && o.material.uniforms && o.material.uniforms.time) {
+        o.material.uniforms.time.value = now / 1000;
+      }
+    });
+    sculptures.forEach((g) => {
+      g.children.forEach((m) => {
+        if (m.material && m.material.uniforms && m.material.uniforms.light) {
+          m.material.uniforms.light.value = light;
+        }
+      });
+    });
+
+    const a = (at("tilt", t) * Math.PI) / 180;
+    const far = at("far", t) * (1 + (wide - 1) * Math.cos(a));
+    const y = at("y", t);
+
+    // Subtle gentle pointer sway when viewing front sculpture
+    const swayAmt = Math.max(0, 1 - t * 2.5) * 0.85;
+    camera.position.set(
+      mouseX * swayAmt,
+      y + far * Math.sin(a) + mouseY * swayAmt * 0.45,
+      far * Math.cos(a)
+    );
+    camera.up.set(0, Math.cos(a), -Math.sin(a));
+    camera.lookAt(
+      0,
+      camera.position.y - Math.sin(a),
+      camera.position.z - Math.cos(a)
+    );
+
     composer.render();
   }
 
   // ---------------------------------------------------------------------------
-  // 7. EVENTS & CUSTOMIZE DRAWER
+  // EVENTS & DRAWER
   // ---------------------------------------------------------------------------
   function openDrawer() {
     nameInput.value = config.herName;
@@ -1014,11 +712,32 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     customizeDrawer.setAttribute("aria-hidden", "true");
   }
 
+  window.addEventListener("pointermove", (e) => {
+    mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
+    mouseY = -(e.clientY / window.innerHeight - 0.5) * 2;
+  });
+
   startBtn.addEventListener("click", () => {
     started = true;
+    simTime = 0.01;
+    cycleCount = 0;
     introOverlay.classList.add("hidden");
+    updateDots();
     showQuote(0);
     startAmbientAudio();
+  });
+
+  // Tap canvas to smoothly jump ahead to the dive!
+  renderer.domElement.addEventListener("click", () => {
+    if (!started) return;
+    const t = (simTime % LOOP_SECONDS) / LOOP_SECONDS;
+    if (t < 0.25) simTime = Math.floor(simTime / LOOP_SECONDS) * LOOP_SECONDS + LOOP_SECONDS * 0.26;
+    else if (t > 0.72) {
+      cycleCount = (cycleCount + 1) % sculptures.length;
+      simTime = 0.26 * LOOP_SECONDS;
+      updateDots();
+      advanceQuote();
+    }
   });
 
   pauseBtn.addEventListener("click", (e) => {
@@ -1050,9 +769,10 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
       const img = new Image();
       img.onload = () => {
         customPhotoImg = img;
-        photoStatus.textContent = `Loaded: ${file.name} (3D Portrait ready!)`;
-        shapeLibrary[2] = sampleLotusOrPortrait3D();
-        startMorphTo(2);
+        photoStatus.textContent = `Loaded: ${file.name} (3D Flower Portrait ready!)`;
+        rebuildSculptures();
+        cycleCount = 2;
+        simTime = 0.01;
         updateDots();
       };
       img.src = reader.result;
@@ -1063,8 +783,8 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
   clearPhotoBtn.addEventListener("click", () => {
     customPhotoImg = null;
     photoInput.value = "";
-    photoStatus.textContent = "Using 3D mathematical lotus rose";
-    shapeLibrary[2] = sampleLotusOrPortrait3D();
+    photoStatus.textContent = "Using sculpted 3D flowers";
+    rebuildSculptures();
     updateDots();
   });
 
@@ -1075,7 +795,9 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     const cleaned = quotesInput.value.split("\n").map((s) => s.trim()).filter(Boolean);
     config.quotes = cleaned.length ? cleaned : [...DEFAULT_QUOTES];
     saveConfig();
-    buildAllShapes();
+    rebuildSculptures();
+    cycleCount = 0;
+    simTime = 0.01;
     updateDots();
     showQuote(0);
     closeDrawer();
@@ -1085,13 +807,15 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     config = { ...DEFAULT_CONFIG, quotes: [...DEFAULT_QUOTES] };
     customPhotoImg = null;
     photoInput.value = "";
-    photoStatus.textContent = "Using 3D mathematical lotus rose";
+    photoStatus.textContent = "Using sculpted 3D flowers";
     saveConfig();
     nameInput.value = config.herName;
     titleInput.value = config.titleText;
     closingInput.value = config.closingText;
     quotesInput.value = config.quotes.join("\n");
-    buildAllShapes();
+    rebuildSculptures();
+    cycleCount = 0;
+    simTime = 0.01;
     updateDots();
     showQuote(0);
   });
@@ -1102,11 +826,15 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
       return;
     }
     if (e.key === "ArrowRight") {
-      startMorphTo(currentScene + 1);
+      cycleCount = (cycleCount + 1) % sculptures.length;
+      simTime = 0.01;
       updateDots();
+      advanceQuote();
     } else if (e.key === "ArrowLeft") {
-      startMorphTo(currentScene - 1);
+      cycleCount = (cycleCount - 1 + sculptures.length) % sculptures.length;
+      simTime = 0.01;
       updateDots();
+      advanceQuote();
     } else if (e.key === " ") {
       e.preventDefault();
       paused = !paused;
@@ -1115,21 +843,9 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
     }
   });
 
-  window.addEventListener("resize", () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
-    composer.setSize(w, h);
-    bloomPass.resolution.set(w, h);
-    morphMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
-  });
-
   // Boot
-  buildDots();
-  buildAllShapes();
+  rebuildSculptures();
   updateDots();
   showQuote(0);
-  animate();
+  renderer.setAnimationLoop(draw);
 })();
