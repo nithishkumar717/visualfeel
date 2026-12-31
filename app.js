@@ -270,33 +270,30 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
     const words = text.split(/\s+/).filter(Boolean);
     let lines = [];
-    if (words.length >= 3) lines = [words[0], words[1], words.slice(2).join(" ")];
-    else if (words.length === 2 && text.length > 9) lines = [words[0], words[1]];
+    if (text === "NITHYASHREE") lines = ["NITHYA", "SHREE"];
+    else if (words.length >= 3) lines = [words[0], words[1], words.slice(2).join(" ")];
+    else if (words.length === 2 && text.length > 8) lines = [words[0], words[1]];
     else lines = [text];
 
-    const baseSize = lines.length === 3 ? 124 : lines.length === 2 ? 158 : 172;
+    const baseSize = lines.length === 3 ? 124 : lines.length === 2 ? 170 : 176;
     g.font = `900 ${baseSize}px Inter, Arial Black, sans-serif`;
     const maxW = Math.max(...lines.map((l) => g.measureText(l).width));
-    const fontSize = maxW > ow - 60 ? Math.floor(baseSize * ((ow - 60) / maxW)) : baseSize;
+    const fontSize = maxW > ow - 90 ? Math.floor(baseSize * ((ow - 90) / maxW)) : baseSize;
     g.font = `900 ${fontSize}px Inter, Arial Black, sans-serif`;
 
-    // Slight crisp stroke widens thin letter stems for ultra-clear 3D flower readability
-    g.lineWidth = Math.max(4, Math.floor(fontSize * 0.045));
-    g.strokeStyle = "#fff";
-    g.lineJoin = "round";
-
-    const gap = fontSize * 0.98;
+    // Clean gap between stacked lines keeps every letter distinct
+    const gap = fontSize * 1.12;
     const startY = oh / 2 - ((lines.length - 1) * gap) / 2;
     lines.forEach((line, i) => {
-      g.strokeText(line, ow / 2, startY + i * gap);
       g.fillText(line, ow / 2, startY + i * gap);
     });
 
     const data = g.getImageData(0, 0, ow, oh).data;
     const valid = [];
-    for (let y = 0; y < oh; y += 2) {
-      for (let x = 0; x < ow; x += 2) {
-        if (data[(y * ow + x) * 4] > 140) valid.push([x, y]);
+    const step = lines.length === 2 ? 3 : 2;
+    for (let y = 0; y < oh; y += step) {
+      for (let x = 0; x < ow; x += step) {
+        if (data[(y * ow + x) * 4] > 170) valid.push([x, y]);
       }
     }
 
@@ -304,25 +301,26 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     const pts = [];
     const norms = [];
     const count = 4800;
-    const spanX = lines.length === 1 ? 6.15 : 5.65;
-    const spanY = lines.length === 1 ? 2.5 : 2.85;
+    const spanX = 5.4;
+    const spanY = lines.length === 2 ? 3.25 : 2.65;
+    const centerY = lines.length === 2 ? -1.85 : -1.55;
 
     for (let i = 0; i < count; i++) {
       if (!valid.length) break;
       const pick = valid[Math.floor(r() * valid.length)];
-      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.025;
-      const py = -((pick[1] - oh / 2) / oh) * spanY - 1.55 + (r() - 0.5) * 0.025;
-      const back = i % 5 === 0;
-      const pz = back ? -0.14 - r() * 0.1 : 0.1 + r() * 0.14;
+      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.015;
+      const py = -((pick[1] - oh / 2) / oh) * spanY + centerY + (r() - 0.5) * 0.015;
+      const back = i % 6 === 0;
+      const pz = back ? -0.14 - r() * 0.08 : 0.1 + r() * 0.1;
 
       pts.push([px, py, pz]);
       norms.push([
-        (r() - 0.5) * 0.22,
-        0.18 + (r() - 0.5) * 0.2,
-        back ? -0.75 : 0.98
+        (r() - 0.5) * 0.18,
+        0.16 + (r() - 0.5) * 0.18,
+        back ? -0.7 : 0.99
       ]);
     }
-    return buildFlowerGroup(pts, norms, seed, lines.length === 1 ? 0.88 : 0.94, true);
+    return buildFlowerGroup(pts, norms, seed, 0.64, true);
   }
 
   // True 3D volumetric parametric heart with outward-pointing normals
