@@ -766,6 +766,16 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     const t = started ? (simTime % LOOP_SECONDS) / LOOP_SECONDS : 0.04;
     const inside = t > 0.43;
 
+    // Choreograph centered quote: shine during the hero moment, fade cleanly during the flower dive!
+    if (started && !paused) {
+      const shouldHideQuote = t > 0.24 && t < 0.72;
+      if (shouldHideQuote && !quotePill.classList.contains("fading")) {
+        quotePill.classList.add("fading");
+      } else if (!shouldHideQuote && quotePill.classList.contains("fading") && t >= 0.72) {
+        quotePill.classList.remove("fading");
+      }
+    }
+
     const curIdx = cycleCount % sculptures.length;
     const nextIdx = (cycleCount + 1) % sculptures.length;
 
