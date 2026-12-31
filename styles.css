@@ -292,7 +292,7 @@ body {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: 188px;
+  bottom: 54px;
   width: min(92vw, 620px);
   z-index: 15;
   pointer-events: none;
@@ -543,7 +543,7 @@ body {
     margin-bottom: 22px;
   }
   .story-band {
-    bottom: calc(122px + env(safe-area-inset-bottom));
+    bottom: calc(44px + env(safe-area-inset-bottom));
     width: 92vw;
   }
   .quote-pill {

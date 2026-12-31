@@ -71,7 +71,6 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   const quotePill = document.getElementById("quotePill");
   const quoteTag = document.getElementById("quoteTag");
   const quoteText = document.getElementById("quoteText");
-  const codeStream = document.getElementById("codeStream");
   const sceneLabel = document.getElementById("sceneLabel");
   const brandTag = document.getElementById("brandTag");
 
@@ -546,43 +545,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   }
 
   function buildCodeStream() {
-    const fnName = (config.herName.trim() || "favorite_person")
-      .toLowerCase()
-      .replace(/[^a-z0-9_]+/g, "_");
-
-    const lines = [
-      `# --- 3,400 sculpted 3D flowers, one glowing centerpiece`,
-      `def ${fnName}():`,
-      `    for p, normal in surface("${config.titleText.toUpperCase()}"):`,
-      `        lily(petals=12, threads=7).at(p, facing=normal)`,
-      `    return grow(softly, bloom=GLOW)`,
-      ``,
-      `# --- a heart is x, y, z and a gentle beat`,
-      `def heart(t, shell):`,
-      `    x = 16 * sin(t) ** 3 * shell`,
-      `    y = 13*cos(t) - 5*cos(2*t) - 2*cos(3*t)`,
-      `    return inflate(x, y, beat=72)`,
-      ``,
-      `# --- what lives inside every flower`,
-      `while True:`,
-      `    camera.rise()`,
-      `    camera.fall(into=glowing_flower)`,
-      `    light.run_down("${config.closingText.toUpperCase()}")`
-    ];
-
-    const hi = (text) => {
-      if (text.trim().startsWith("#")) return `<span class="tok-cm">${escapeHtml(text)}</span>`;
-      return escapeHtml(text)
-        .replace(/\b(def|for|in|return|while|True|False)\b/g, '<span class="tok-kw">$1</span>')
-        .replace(/(&quot;[^&]*&quot;|"[^"]*")/g, '<span class="tok-str">$1</span>')
-        .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="tok-num">$1</span>')
-        .replace(/\b([a-z_][a-z0-9_]*)(?=\()/gi, '<span class="tok-fn">$1</span>');
-    };
-
-    const doubled = [...lines, "", ...lines];
-    codeStream.innerHTML = doubled
-      .map((l, i) => `<span class="tok-ln">${String((i % lines.length) + 1).padStart(2, "0")}</span>${hi(l)}`)
-      .join("\n");
+    // Code panel removed per user preference
   }
 
   function startAmbientAudio() {
@@ -660,11 +623,6 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
         simTime += dt * 0.12;
         if (simTime > 1.2) simTime = 0;
       }
-
-      codeScrollY += dt * 16;
-      const halfH = codeStream.scrollHeight / 2;
-      if (halfH > 0 && codeScrollY >= halfH) codeScrollY -= halfH;
-      codeStream.style.transform = `translateY(-${codeScrollY}px)`;
     }
 
     const t = started ? (simTime % LOOP_SECONDS) / LOOP_SECONDS : 0.04;
