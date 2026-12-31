@@ -627,6 +627,7 @@ import { LILY, cluster, rand } from "./flowers.js";
     if (!paused) {
       elapsed += dt;
       holdTimer += dt;
+      quotePill.style.setProperty("--progress", Math.min(1, holdTimer / HOLD_SECONDS).toFixed(3));
       if (holdTimer >= HOLD_SECONDS && chapterCount > 0) {
         goToChapter(activeChapter + 1);
       }
