@@ -404,11 +404,116 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     return group;
   }
 
-  // Build real 3D lily flower-pixel portrait with TRUE RGB fidelity from portrait.json
+  // Build crystal-clear 3D pixel portrait framed by a glowing 3D lily flower halo
   function buildBakedPortraitSculpture(data, seed = 44) {
     const r = rand(seed);
     const group = new THREE.Group();
     const arr = data && Array.isArray(data.d) ? data.d : [];
+
+    if (data && data.grid) {
+      const positions = new Float32Array(arr.length * 3);
+      const colors = new Float32Array(arr.length * 3);
+      const alphas = new Float32Array(arr.length);
+      const orders = new Float32Array(arr.length);
+
+      for (let i = 0; i < arr.length; i++) {
+        const [px, py, pz, cr, cg, cb, fade] = arr[i];
+        positions[i * 3] = px;
+        positions[i * 3 + 1] = py;
+        positions[i * 3 + 2] = pz;
+        colors[i * 3] = cr;
+        colors[i * 3 + 1] = cg;
+        colors[i * 3 + 2] = cb;
+        alphas[i] = fade;
+        orders[i] = Math.min(1, Math.max(0, 0.35 - py) / 4.4);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+      geo.setAttribute("aAlpha", new THREE.BufferAttribute(alphas, 1));
+      geo.setAttribute("order", new THREE.BufferAttribute(orders, 1));
+
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          time: { value: 0 },
+          light: { value: 1.12 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+          uScale: { value: Math.min(window.innerHeight, window.innerWidth) * 0.088 }
+        },
+        vertexShader: /* glsl */ `
+          attribute vec3 aColor;
+          attribute float aAlpha;
+          attribute float order;
+          uniform float light;
+          uniform float uPixelRatio;
+          uniform float uScale;
+          varying vec3 vColor;
+          varying float vAlpha;
+          varying float vLit;
+
+          void main() {
+            vColor = aColor;
+            vAlpha = aAlpha;
+            vLit = smoothstep(0.0, 0.25, light * 1.2 - order);
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            gl_Position = projectionMatrix * mv;
+            gl_PointSize = clamp(uScale * uPixelRatio * (1.0 / max(1.0, -mv.z)) * 11.2, 2.2, 16.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying float vAlpha;
+          varying float vLit;
+
+          void main() {
+            vec2 uv = gl_PointCoord - vec2(0.5);
+            float d = length(uv);
+            if (d > 0.48) discard;
+            // Crisp circular dot with subtle soft anti-aliased edge (zero overlapping blur!)
+            float disc = smoothstep(0.48, 0.30, d);
+            float reveal = mix(0.05, 1.0, vLit);
+            gl_FragColor = vec4(vColor * reveal * 1.08, disc * vAlpha * reveal);
+          }
+        `,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.NormalBlending
+      });
+
+      const points = new THREE.Points(geo, mat);
+      points.frustumCulled = false;
+      group.add(points);
+
+      // Delicate circular halo of glowing 3D lily flowers framing the portrait
+      const rimKinds = { red: [], pink: [], pearl: [] };
+      const rimCount = 260;
+      for (let i = 0; i < rimCount; i++) {
+        const a = (i / rimCount) * Math.PI * 2 + (r() - 0.5) * 0.08;
+        const rad = 2.02 + r() * 0.28;
+        const px = Math.cos(a) * rad;
+        const py = Math.sin(a) * rad - 1.82;
+        const pz = (r() - 0.5) * 0.22;
+        const e = r();
+        const k = e < 0.16 ? "pearl" : e < 0.5 ? "pink" : "red";
+        rimKinds[k].push({
+          p: [px, py, pz],
+          n: [Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0.94],
+          s: FLOWER_SIZE * (0.68 + 0.36 * r()),
+          k: 0.72 + 0.36 * r(),
+          d: Math.min(1, Math.max(0, 0.35 - py) / 4.4)
+        });
+      }
+      for (const k in rimKinds) {
+        if (!rimKinds[k].length) continue;
+        group.add(
+          cluster(LILY, 5, COLOURS[k], rimKinds[k]),
+          cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], rimKinds[k], { edge: 0 })
+        );
+      }
+
+      return group;
+    }
 
     if (data && data.rgb) {
       const items = arr.map(([px, py, pz, cr, cg, cb]) => ({
