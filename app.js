@@ -4,31 +4,29 @@ import { LILY, cluster, rand } from "./flowers.js";
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "nithyashree_garden_3d_v1";
+  const STORAGE_KEY = "nithyashree_garden_3d_v2";
   const HOLD_SECONDS = 6.2;
 
+  // Strictly 1-to-1 aligned with the 7 sunlit garden camera stops:
+  // 0: Opening Banner, 1-5: Polaroids 1-5, 6: Sunset Garden Finale
   const DEFAULT_QUOTES = [
     "Happy New Year, Nithyashree — may every morning this year greet you with warmth, calm, and a great day ahead.",
-    "Thank you for being one of the brightest parts of how last year ended — quietly grateful our paths crossed.",
     "Some people turn ordinary moments into the best part of the day — you do that effortlessly.",
-    "Every simple conversation with you feels like a little pause from the noise of the world.",
-    "Even the sky feels a little calmer around good energy — keep shining quietly, just the way you do.",
+    "Every simple conversation with you feels like a peaceful little pause from a noisy world.",
+    "Even the sky feels calmer around good energy — keep shining quietly, just the way you do.",
     "Flowers look right at home around you — gentle, vibrant, and genuinely unforgettable.",
     "Here's to more easy laughs, sweet detours, and little moments that stay warm in memory.",
-    "No big speech or promise — just wanted to honestly tell you I genuinely like you and value having you around.",
-    "Carry every good memory forward and leave anything heavy behind — may this new year feel like sunshine after rain."
+    "No big speech or pressure — just grateful our paths crossed, and genuinely wishing you the brightest year ahead."
   ];
 
   const CHAPTER_TAGS = [
     "I · HAPPY NEW YEAR · 2027",
-    "II · GRATEFUL FOR LAST YEAR",
-    "III · MY FAVORITE SMILE",
-    "IV · SIMPLE & REAL",
-    "V · CALM & BRIGHT",
-    "VI · BLOOMING GRACE",
-    "VII · THE LITTLE MOMENTS",
-    "VIII · NO PRESSURE, JUST HONESTY",
-    "IX · HERE'S TO 2027"
+    "II · MY FAVORITE SMILE",
+    "III · SIMPLE & REAL",
+    "IV · CALM & BRIGHT",
+    "V · BLOOMING GRACE",
+    "VI · THE LITTLE MOMENTS",
+    "VII · HERE'S TO 2027"
   ];
 
   const PORTRAIT_FILES = [
