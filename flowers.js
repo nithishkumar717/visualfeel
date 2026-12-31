@@ -194,3 +194,71 @@ export function cluster(list, steps, colours, items, { edge = 0.5, sway = 0.04 }
   mesh.frustumCulled = false;
   return mesh;
 }
+
+// Per-flower true RGB InstancedMesh builder for photorealistic 3D flower portraits
+// items: [{ p: [x,y,z], n: [nx,ny,nz], s: scale, rgb: [r,g,b], d: lightWaveOrder }]
+export function portraitCluster(list, steps, items, { edge = 0.28, sway = 0.015 } = {}) {
+  const u = (value) => ({ value });
+  const material = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    vertexShader,
+    fragmentShader: /* glsl */ `
+      uniform float edge;
+      uniform float gain;
+      varying vec3 v;
+      varying vec3 c;
+      varying vec3 q;
+      varying float lit;
+
+      void main() {
+        vec3 n = cross(dFdx(q), dFdy(q));
+        n /= max(length(n), 1e-12);
+        float facing = abs(dot(n, normalize(-q)));
+        // Preserve real portrait RGB faithfully while giving petals subtle base-to-tip depth
+        float tip = mix(0.68, 1.24, smoothstep(0.0, 0.95, v.x));
+        vec3 o = c * tip * (0.62 + 0.38 * facing) * (0.9 + 0.2 * v.z);
+        o *= 1.0 - 0.12 * (0.5 + 0.5 * sin(v.y * 22.0 + v.x * 3.0));
+        o += edge * c * smoothstep(0.8, 1.0, abs(v.y));
+        o *= mix(0.04, 1.0, lit) + 0.65 * lit * (1.0 - lit);
+        gl_FragColor = vec4(clamp(o * gain, 0.0, 8.0), 1.0);
+      }
+    `,
+    uniforms: {
+      time: u(0),
+      light: u(9),
+      gain: u(1.08),
+      sway: u(sway),
+      edge: u(edge)
+    }
+  });
+
+  const geometry = build(list, steps);
+  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, items.length));
+
+  const M = new THREE.Matrix4();
+  const X = new THREE.Vector3();
+  const Y = new THREE.Vector3();
+  const Z = new THREE.Vector3();
+  const tint = [];
+  const order = [];
+
+  items.forEach((it, i) => {
+    Z.set(...it.n).normalize();
+    X.set(Math.cos(i * 2.39996), Math.sin(i * 2.39996), 0.3);
+    X.addScaledVector(Z, -X.dot(Z)).normalize();
+    Y.crossVectors(Z, X);
+    M.makeBasis(
+      X.multiplyScalar(it.s),
+      Y.multiplyScalar(it.s),
+      Z.multiplyScalar(it.s)
+    ).setPosition(...it.p);
+    mesh.setMatrixAt(i, M);
+    tint.push(it.rgb[0], it.rgb[1], it.rgb[2]);
+    order.push(it.d ?? 0);
+  });
+
+  geometry.setAttribute("tint", new THREE.InstancedBufferAttribute(new Float32Array(tint), 3));
+  geometry.setAttribute("order", new THREE.InstancedBufferAttribute(new Float32Array(order), 1));
+  mesh.frustumCulled = false;
+  return mesh;
+}

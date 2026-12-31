@@ -3,7 +3,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
+import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } from "./flowers.js";
 
 (() => {
   "use strict";
@@ -403,26 +403,37 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
     return group;
   }
 
-  // Build real 3D lily flower-pixel portrait from baked portrait.json
+  // Build real 3D lily flower-pixel portrait with TRUE RGB fidelity from portrait.json
   function buildBakedPortraitSculpture(data, seed = 44) {
     const r = rand(seed);
+    const group = new THREE.Group();
+    const arr = data && Array.isArray(data.d) ? data.d : [];
+
+    if (data && data.rgb) {
+      const items = arr.map(([px, py, pz, cr, cg, cb]) => ({
+        p: [px, py, pz],
+        n: [(r() - 0.5) * 0.14, (r() - 0.5) * 0.14, 0.99],
+        s: FLOWER_SIZE * (0.64 + 0.16 * r()),
+        rgb: [cr, cg, cb],
+        d: Math.min(1, Math.max(0, 0.45 - py) / 4.4)
+      }));
+      group.add(portraitCluster(LILY, 4, items));
+      return group;
+    }
+
     const kinds = { wine: [], red: [], pink: [], pearl: [] };
     const mapKind = ["wine", "red", "pink", "pearl"];
-    const group = new THREE.Group();
-
-    const arr = data && Array.isArray(data.d) ? data.d : [];
     for (let i = 0; i < arr.length; i++) {
       const [px, py, pz, bright, kIdx] = arr[i];
       const kind = mapKind[kIdx] || "pink";
       kinds[kind].push({
         p: [px, py, pz],
-        n: [(r() - 0.5) * 0.28, (r() - 0.5) * 0.28, 0.96],
+        n: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2, 0.98],
         s: FLOWER_SIZE * (kind === "pearl" ? 0.68 : 0.78) * (0.85 + 0.3 * r()),
         k: bright,
         d: Math.min(1, Math.max(0, 0.35 - py) / 4.4)
       });
     }
-
     for (const k in kinds) {
       if (!kinds[k].length) continue;
       group.add(
