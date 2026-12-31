@@ -3,21 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>For My Favorite Person</title>
+  <title>For Nithyashree — My Favorite Person</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Fullscreen procedural flower canvas -->
-  <canvas id="sceneCanvas" aria-label="Animated glowing flower tribute"></canvas>
+  <!-- Fullscreen 3D-perspective cinematic flower canvas -->
+  <canvas id="sceneCanvas" aria-label="Cinematic glowing flower tribute for Nithyashree"></canvas>
 
-  <!-- Subtle radial vignette overlay -->
+  <!-- Subtle filmic letterbox + radial vignette + grain -->
   <div class="vignette" aria-hidden="true"></div>
+  <div class="letterbox letterbox-top" aria-hidden="true"></div>
+  <div class="letterbox letterbox-bottom" aria-hidden="true"></div>
+  <div class="film-grain" aria-hidden="true"></div>
 
   <!-- Minimal top bar -->
   <header class="top-bar">
+    <div class="brand-tag">FOR NITHYASHREE</div>
     <div class="scene-dots" id="sceneDots" role="tablist" aria-label="Scene navigation"></div>
     <div class="top-actions">
       <button id="audioBtn" class="icon-btn" title="Toggle soft ambient music" aria-label="Toggle soft ambient music">
@@ -32,26 +36,26 @@
     </div>
   </header>
 
-  <!-- Soft welcome overlay (starts the experience smoothly) -->
+  <!-- Soft welcome overlay (starts the cinematic experience + audio smoothly) -->
   <div class="intro-overlay" id="introOverlay">
     <div class="intro-card">
-      <div class="intro-eyebrow">Made just for you</div>
-      <h1 class="intro-title">Hey, my favorite person</h1>
+      <div class="intro-eyebrow">Made with light & code</div>
+      <h1 class="intro-title">For Nithyashree</h1>
       <p class="intro-sub">
-        Not a grand promise or a proposal—just a quiet little corner of the internet
-        to tell you how genuinely much I like you and appreciate you.
+        Not a grand promise or a proposal—just a quiet little universe of blooms
+        to tell you how genuinely much I like you and appreciate having you around.
       </p>
       <button id="startBtn" class="primary-btn">
-        Open this <span class="sparkle">✦</span>
+        Enter <span class="sparkle">✦</span>
       </button>
-      <p class="intro-hint">Tap anywhere or use arrows to move between scenes</p>
+      <p class="intro-hint">Move cursor to orbit · Tap to dive deeper</p>
     </div>
   </div>
 
   <!-- Floating caption / feel-good quote band -->
   <section class="story-band" aria-live="polite">
     <div class="quote-pill" id="quotePill">
-      <span class="quote-tag" id="quoteTag">NOTE</span>
+      <span class="quote-tag" id="quoteTag">FOR NITHYASHREE</span>
       <p class="quote-text" id="quoteText"></p>
     </div>
   </section>
@@ -65,9 +69,9 @@
 
   <!-- Subtle bottom hint -->
   <footer class="bottom-hint" id="bottomHint">
-    <span id="sceneLabel">MY FAV PERSON</span>
+    <span id="sceneLabel">NITHYASHREE</span>
     <span class="dot-sep">·</span>
-    <span>tap to dive deeper</span>
+    <span>tap to dive</span>
   </footer>
 
   <!-- Slide-out Customization Drawer -->
@@ -80,13 +84,13 @@
 
     <div class="drawer-body">
       <label class="field">
-        <span>Her name (optional)</span>
-        <input type="text" id="nameInput" placeholder="e.g., Priya" maxlength="28" />
+        <span>Her name</span>
+        <input type="text" id="nameInput" value="Nithyashree" maxlength="28" />
       </label>
 
       <label class="field">
         <span>Opening flower text (Scene 1)</span>
-        <input type="text" id="titleInput" value="MY FAV PERSON" maxlength="20" />
+        <input type="text" id="titleInput" value="NITHYASHREE" maxlength="20" />
       </label>
 
       <label class="field">
@@ -95,7 +99,7 @@
       </label>
 
       <div class="field">
-        <span>Her photo for Flower Portrait (Scene 3)</span>
+        <span>Her photo for 3D Flower Portrait (Scene 3)</span>
         <p class="field-hint">Processed 100% locally in your browser—nothing is uploaded.</p>
         <div class="photo-actions">
           <label class="secondary-btn file-btn">
@@ -104,7 +108,7 @@
           </label>
           <button id="clearPhotoBtn" class="text-btn" type="button">Use Default Bloom</button>
         </div>
-        <div class="photo-status" id="photoStatus">Using default glowing flower bloom</div>
+        <div class="photo-status" id="photoStatus">Using 3D celestial flower galaxy</div>
       </div>
 
       <label class="field">
