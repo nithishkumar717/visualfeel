@@ -211,7 +211,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   }
 
   // Turn sampled (position, normal) points into a multi-colour InstancedMesh 3D flower group
-  function buildFlowerGroup(pts, norms, seed = 11, sizeScale = 1) {
+  function buildFlowerGroup(pts, norms, seed = 11, sizeScale = 1, highContrastText = false) {
     const r = rand(seed);
     const kinds = { red: [], pink: [], pearl: [], wine: [] };
     const g = new THREE.Group();
@@ -220,14 +220,21 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
       const p = pts[i];
       const n = norms[i];
       const e = r();
-      const kind = e < 0.04 ? "pearl" : e < 0.19 ? "pink" : e < 0.28 ? "wine" : "red";
-      const light = 0.085 + 0.96 * Math.max(0, n[0] * sun.x + n[1] * sun.y + n[2] * sun.z);
+      let kind;
+      if (highContrastText) {
+        // Brighter mix so letterforms read razor-sharp against the black background
+        kind = e < 0.16 ? "pearl" : e < 0.48 ? "pink" : e < 0.54 ? "wine" : "red";
+      } else {
+        kind = e < 0.04 ? "pearl" : e < 0.19 ? "pink" : e < 0.28 ? "wine" : "red";
+      }
+      const baseLight = highContrastText ? 0.24 : 0.085;
+      const light = baseLight + 0.96 * Math.max(0, n[0] * sun.x + n[1] * sun.y + n[2] * sun.z);
 
       kinds[kind].push({
         p,
-        n: [n[0] + (r() - 0.5) * 0.5, n[1] + (r() - 0.5) * 0.5, n[2] + (r() - 0.5) * 0.5],
-        s: FLOWER_SIZE * sizeScale * (0.78 + 0.52 * r()) * (kind === "pearl" ? 1.24 : 1),
-        k: light * (0.82 + 0.4 * r()),
+        n: [n[0] + (r() - 0.5) * (highContrastText ? 0.28 : 0.5), n[1] + (r() - 0.5) * (highContrastText ? 0.28 : 0.5), n[2] + (r() - 0.5) * 0.4],
+        s: FLOWER_SIZE * sizeScale * (0.76 + 0.42 * r()) * (kind === "pearl" ? 1.18 : 1),
+        k: light * (highContrastText ? 0.92 + 0.32 * r() : 0.82 + 0.4 * r()),
         d: Math.min(1, Math.max(0, 0.25 - p[1]) / 4.4 + r() * 0.05)
       });
     }
@@ -246,8 +253,8 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   function sampleTextSculpture(rawText, seed = 21) {
     const text = (rawText || "NITHYASHREE").trim().toUpperCase();
     const off = document.createElement("canvas");
-    const ow = 980;
-    const oh = 400;
+    const ow = 1120;
+    const oh = 420;
     off.width = ow;
     off.height = oh;
     const g = off.getContext("2d");
@@ -264,20 +271,28 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
     else if (words.length === 2 && text.length > 9) lines = [words[0], words[1]];
     else lines = [text];
 
-    const baseSize = lines.length === 3 ? 116 : lines.length === 2 ? 150 : 162;
+    const baseSize = lines.length === 3 ? 124 : lines.length === 2 ? 158 : 172;
     g.font = `900 ${baseSize}px Inter, Arial Black, sans-serif`;
     const maxW = Math.max(...lines.map((l) => g.measureText(l).width));
-    const fontSize = maxW > ow - 70 ? Math.floor(baseSize * ((ow - 70) / maxW)) : baseSize;
+    const fontSize = maxW > ow - 60 ? Math.floor(baseSize * ((ow - 60) / maxW)) : baseSize;
     g.font = `900 ${fontSize}px Inter, Arial Black, sans-serif`;
+
+    // Slight crisp stroke widens thin letter stems for ultra-clear 3D flower readability
+    g.lineWidth = Math.max(4, Math.floor(fontSize * 0.045));
+    g.strokeStyle = "#fff";
+    g.lineJoin = "round";
 
     const gap = fontSize * 0.98;
     const startY = oh / 2 - ((lines.length - 1) * gap) / 2;
-    lines.forEach((line, i) => g.fillText(line, ow / 2, startY + i * gap));
+    lines.forEach((line, i) => {
+      g.strokeText(line, ow / 2, startY + i * gap);
+      g.fillText(line, ow / 2, startY + i * gap);
+    });
 
     const data = g.getImageData(0, 0, ow, oh).data;
     const valid = [];
-    for (let y = 0; y < oh; y += 3) {
-      for (let x = 0; x < ow; x += 3) {
+    for (let y = 0; y < oh; y += 2) {
+      for (let x = 0; x < ow; x += 2) {
         if (data[(y * ow + x) * 4] > 140) valid.push([x, y]);
       }
     }
@@ -285,26 +300,26 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
     const r = rand(seed);
     const pts = [];
     const norms = [];
-    const count = 3400;
-    const spanX = 5.4;
-    const spanY = 2.65;
+    const count = 4800;
+    const spanX = lines.length === 1 ? 6.15 : 5.65;
+    const spanY = lines.length === 1 ? 2.5 : 2.85;
 
     for (let i = 0; i < count; i++) {
       if (!valid.length) break;
       const pick = valid[Math.floor(r() * valid.length)];
-      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.04;
-      const py = -((pick[1] - oh / 2) / oh) * spanY - 1.55 + (r() - 0.5) * 0.04;
-      const back = i % 4 === 0;
-      const pz = back ? -0.18 - r() * 0.14 : 0.08 + r() * 0.18;
+      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.025;
+      const py = -((pick[1] - oh / 2) / oh) * spanY - 1.55 + (r() - 0.5) * 0.025;
+      const back = i % 5 === 0;
+      const pz = back ? -0.14 - r() * 0.1 : 0.1 + r() * 0.14;
 
       pts.push([px, py, pz]);
       norms.push([
-        (r() - 0.5) * 0.35,
-        0.15 + (r() - 0.5) * 0.3,
-        back ? -0.85 : 0.92
+        (r() - 0.5) * 0.22,
+        0.18 + (r() - 0.5) * 0.2,
+        back ? -0.75 : 0.98
       ]);
     }
-    return buildFlowerGroup(pts, norms, seed, lines.length === 1 ? 0.95 : 1.0);
+    return buildFlowerGroup(pts, norms, seed, lines.length === 1 ? 0.88 : 0.94, true);
   }
 
   // True 3D volumetric parametric heart with outward-pointing normals
