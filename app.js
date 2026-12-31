@@ -1,42 +1,11 @@
 import * as THREE from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } from "./flowers.js";
+import { LILY, cluster, rand } from "./flowers.js";
 
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "nithyashree_flowers_3d_v6";
-  const LOOP_SECONDS = 12;
-  const FLOWER_SIZE = 0.095;
-  const GLOW = 0.3;
-  const DEEP = -16;
-
-  // HDR RGB triples [base, middle, tip] for UnrealBloomPass
-  const COLOURS = {
-    red:   [[0.10, 0.004, 0.018], [0.62, 0.022, 0.055], [1.28, 0.16, 0.15]],
-    pink:  [[0.16, 0.02, 0.05],   [0.82, 0.10, 0.18],   [1.42, 0.52, 0.44]],
-    pearl: [[0.30, 0.12, 0.09],   [1.08, 0.68, 0.52],   [1.82, 1.38, 1.08]],
-    wine:  [[0.02, 0.002, 0.007], [0.12, 0.008, 0.02],  [0.32, 0.04, 0.05]],
-    glow:  [[0.70, 0.07, 0.07],   [1.48, 0.64, 0.48],   [2.35, 1.72, 1.38]],
-    gold:  [[0.90, 0.25, 0.18],   [1.72, 1.08, 0.76],   [2.45, 1.92, 1.42]]
-  };
-
-  // Cinematic camera curve: front view -> rise & tilt 90° -> dive into glowing flower -> emerge at next 3D sculpture
-  const CAMERA = [
-    { t: 0.00, y: -1.45, far: 11.2, tilt: 4 },
-    { t: 0.16, y: -1.45, far: 10.6, tilt: 5 },
-    { t: 0.28, y: -0.35, far: 6.8,  tilt: 38 },
-    { t: 0.36, y: 0.12,  far: 3.1,  tilt: 84 },
-    { t: 0.42, y: 0.00,  far: 0.1,  tilt: 90 },
-    { t: 0.49, y: -3.20, far: 0.0,  tilt: 90 },  // plunging inside the flower shaft
-    { t: 0.56, y: -16.0, far: 12.8, tilt: 80 },  // next sculpture blooms below
-    { t: 0.66, y: -16.6, far: 11.2, tilt: 34 },
-    { t: 0.76, y: -17.45, far: 10.8, tilt: 6 },
-    { t: 1.00, y: -17.45, far: 10.8, tilt: 4 }
-  ];
+  const STORAGE_KEY = "nithyashree_garden_3d_v1";
+  const HOLD_SECONDS = 6.2;
 
   const DEFAULT_QUOTES = [
     "Happy New Year, Nithyashree — may every morning this year greet you with warmth, calm, and a great day ahead.",
@@ -105,20 +74,12 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
   // State
   let config = loadConfig();
-  let customPhotoImg = null;
-  let bakedPortraits = [];
-  let started = true;
   let paused = false;
-  let simTime = 0;
-  let lastPerf = performance.now();
-  let cycleCount = 0;
-  let quoteIndex = 0;
-  let quoteTimer = 0;
-  let codeScrollY = 0;
+  let activeChapter = 0;
+  let chapterCount = 7;
+  let holdTimer = 0;
   let mouseX = 0;
   let mouseY = 0;
-
-  // Ambient Web Audio state
   let audioCtx = null;
   let audioEnabled = false;
   let chimeTimer = null;
@@ -154,519 +115,409 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   }
 
   // ---------------------------------------------------------------------------
-  // THREE.JS RENDERER, HDR HALF-FLOAT COMPOSER & UNREAL BLOOM
+  // 1. SUNLIT THREE.JS GOLDEN-HOUR GARDEN RENDERER & ATMOSPHERE
   // ---------------------------------------------------------------------------
-  const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.82;
+  renderer.toneMappingExposure = 1.06;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   webglRoot.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0.004, 0.001, 0.002);
+  scene.fog = new THREE.FogExp2(0xffe9de, 0.022);
 
-  const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.02, 85);
+  const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 160);
+  camera.position.set(0, 3.4, 10.5);
 
-  const renderTarget = new THREE.WebGLRenderTarget(4, 4, {
-    type: THREE.HalfFloatType,
-    samples: 4
-  });
-  const composer = new EffectComposer(renderer, renderTarget);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(4, 4), GLOW, 0.72, 0.68);
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
-
-  let wide = 1;
-  let isMobilePortrait = false;
   function resize() {
     camera.aspect = window.innerWidth / window.innerHeight;
+    camera.fov = camera.aspect < 0.85 ? 58 : 48;
     camera.updateProjectionMatrix();
-    isMobilePortrait = camera.aspect < 0.85;
-    wide = Math.max(1, (isMobilePortrait ? 1.12 : 0.82) / camera.aspect);
-    wide = Math.min(wide, 2.55);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    composer.setPixelRatio(renderer.getPixelRatio());
-    composer.setSize(window.innerWidth, window.innerHeight);
   }
   window.addEventListener("resize", resize);
   resize();
 
-  // ---------------------------------------------------------------------------
-  // BUILDERS: GLOWING CENTERPIECE FLOWER, SHAFT, TEXT, HEART & PORTRAIT
-  // ---------------------------------------------------------------------------
-  const sun = new THREE.Vector3(-0.45, 0.62, 0.64).normalize();
-
-  function buildGlowingFlower() {
-    const g = new THREE.Group();
-    const one = [{ p: [0, 0, 0], n: [0, 1, 0], s: 0.82, k: 1 }];
-    g.add(
-      cluster(PETALS, 12, COLOURS.glow, one, { edge: 0.82, sway: 0.03 }),
-      cluster(CROWN, 10, COLOURS.gold, one, { edge: 0, sway: 0.036 })
-    );
-    return g;
-  }
-
-  function buildWayDownShaft() {
-    const r = rand(12);
-    const items = [];
-    for (let i = 0; i < 1500; i++) {
-      const f = r();
-      const a = r() * Math.PI * 2;
-      const far = 0.35 + 1.72 * Math.pow(f, 0.6);
-      items.push({
-        p: [Math.cos(a) * far, -0.15 - f * 8, Math.sin(a) * far],
-        n: [-Math.cos(a), 0.8, -Math.sin(a)],
-        s: 0.1 + 0.16 * r(),
-        k: 0.52 * (1 - f) + 0.06
-      });
-    }
-    const g = new THREE.Group();
-    g.add(
-      cluster(LILY, 5, COLOURS.red, items),
-      cluster(LILY_THREADS, 4, COLOURS.gold, items, { edge: 0 })
-    );
-    return g;
-  }
-
-  // Turn sampled (position, normal) points into a multi-colour InstancedMesh 3D flower group
-  function buildFlowerGroup(pts, norms, seed = 11, sizeScale = 1, highContrastText = false) {
-    const r = rand(seed);
-    const kinds = { red: [], pink: [], pearl: [], wine: [] };
-    const g = new THREE.Group();
-
-    for (let i = 0; i < pts.length; i++) {
-      const p = pts[i];
-      const n = norms[i];
-      const e = r();
-      let kind;
-      if (highContrastText) {
-        // Brighter mix so letterforms read razor-sharp against the black background
-        kind = e < 0.16 ? "pearl" : e < 0.48 ? "pink" : e < 0.54 ? "wine" : "red";
-      } else {
-        kind = e < 0.04 ? "pearl" : e < 0.19 ? "pink" : e < 0.28 ? "wine" : "red";
+  // Warm sunlit sky dome (pastel sky blue zenith -> peach sunrise -> creamy horizon)
+  const skyGeo = new THREE.SphereGeometry(110, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.42, 0.34, -0.84).normalize() }
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
-      const baseLight = highContrastText ? 0.24 : 0.085;
-      const light = baseLight + 0.96 * Math.max(0, n[0] * sun.x + n[1] * sun.y + n[2] * sun.z);
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      varying vec3 vWorldDir;
+      void main() {
+        float h = clamp(vWorldDir.y, -0.15, 1.0);
+        vec3 horizon = vec3(1.0, 0.91, 0.84);   // soft golden peach
+        vec3 mid     = vec3(0.98, 0.80, 0.86);  // sakura blush
+        vec3 zenith  = vec3(0.60, 0.79, 0.96);  // cheerful spring sky blue
 
-      kinds[kind].push({
-        p,
-        n: [n[0] + (r() - 0.5) * (highContrastText ? 0.28 : 0.5), n[1] + (r() - 0.5) * (highContrastText ? 0.28 : 0.5), n[2] + (r() - 0.5) * 0.4],
-        s: FLOWER_SIZE * sizeScale * (0.76 + 0.42 * r()) * (kind === "pearl" ? 1.18 : 1),
-        k: light * (highContrastText ? 0.92 + 0.32 * r() : 0.82 + 0.4 * r()),
-        d: Math.min(1, Math.max(0, 0.25 - p[1]) / 4.4 + r() * 0.05)
-      });
-    }
+        vec3 col = mix(horizon, mid, smoothstep(0.0, 0.32, h));
+        col = mix(col, zenith, smoothstep(0.28, 0.88, h));
 
-    for (const k in kinds) {
-      if (!kinds[k].length) continue;
-      g.add(
-        cluster(LILY, 5, COLOURS[k], kinds[k]),
-        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
-      );
-    }
-    return g;
+        // Warm glowing morning sun disc + atmospheric halo
+        float sunAmt = max(0.0, dot(normalize(vWorldDir), uSunDir));
+        col += vec3(1.0, 0.92, 0.72) * pow(sunAmt, 14.0) * 0.42;
+        col += vec3(1.0, 0.98, 0.9) * pow(sunAmt, 180.0) * 0.95;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  // Soft golden-hour sunlight + sky/grass hemisphere fill
+  const hemiLight = new THREE.HemisphereLight(0xfff4e8, 0x5c8d58, 1.25);
+  scene.add(hemiLight);
+
+  const sunLight = new THREE.DirectionalLight(0xffe6c2, 1.65);
+  sunLight.position.set(16, 18, -14);
+  scene.add(sunLight);
+
+  const fillLight = new THREE.DirectionalLight(0xffd2dc, 0.65);
+  fillLight.position.set(-12, 8, 12);
+  scene.add(fillLight);
+
+  // ---------------------------------------------------------------------------
+  // 2. ROLLING 3D ENCHANTED GARDEN MEADOW TERRAIN
+  // ---------------------------------------------------------------------------
+  function meadowHeight(x, z) {
+    return (
+      Math.sin(x * 0.14) * 0.85 +
+      Math.cos(z * 0.12) * 0.72 +
+      Math.sin((x + z) * 0.08) * 0.55 -
+      0.6
+    );
   }
 
-  // Generate extruded 3D text surface points (with real front & back normals)
-  function sampleTextSculpture(rawText, seed = 21) {
-    const text = (rawText || "NITHYASHREE").trim().toUpperCase();
-    const off = document.createElement("canvas");
-    const ow = 1120;
-    const oh = 420;
-    off.width = ow;
-    off.height = oh;
-    const g = off.getContext("2d");
+  const groundGeo = new THREE.PlaneGeometry(110, 120, 72, 72);
+  groundGeo.rotateX(-Math.PI / 2);
+  const gPos = groundGeo.attributes.position;
+  const gColors = [];
+  const tmpCol = new THREE.Color();
 
-    g.fillStyle = "#000";
-    g.fillRect(0, 0, ow, oh);
-    g.fillStyle = "#fff";
+  for (let i = 0; i < gPos.count; i++) {
+    const x = gPos.getX(i);
+    const z = gPos.getZ(i);
+    const y = meadowHeight(x, z);
+    gPos.setY(i, y);
+
+    // Sunlit emerald & warm meadow sage variation
+    const n = (Math.sin(x * 0.25) * Math.cos(z * 0.22) + 1) * 0.5;
+    tmpCol.setRGB(
+      0.28 + n * 0.14,
+      0.56 + n * 0.16,
+      0.25 + n * 0.08
+    );
+    gColors.push(tmpCol.r, tmpCol.g, tmpCol.b);
+  }
+  groundGeo.setAttribute("color", new THREE.Float32BufferAttribute(gColors, 3));
+  groundGeo.computeVertexNormals();
+
+  const groundMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.02
+  });
+  scene.add(new THREE.Mesh(groundGeo, groundMat));
+
+  // ---------------------------------------------------------------------------
+  // 3. LUSH 3D BLOOMING GARDEN FLOWERS (flowers.js InstancedMesh)
+  // ---------------------------------------------------------------------------
+  const GARDEN_COLORS = {
+    sakura:   [[0.85, 0.28, 0.48], [1.0, 0.56, 0.72], [1.0, 0.86, 0.92]],
+    peach:    [[0.88, 0.36, 0.22], [1.0, 0.62, 0.44], [1.0, 0.88, 0.76]],
+    marigold: [[0.85, 0.45, 0.06], [1.0, 0.72, 0.18], [1.0, 0.92, 0.55]],
+    ivory:    [[0.78, 0.68, 0.58], [0.96, 0.93, 0.88], [1.0, 1.0, 0.98]],
+    lavender: [[0.48, 0.32, 0.72], [0.76, 0.58, 0.94], [0.95, 0.88, 1.0]]
+  };
+
+  const flowerRng = rand(2027);
+  const buckets = { sakura: [], peach: [], marigold: [], ivory: [], lavender: [] };
+  const bucketNames = Object.keys(buckets);
+
+  for (let i = 0; i < 1500; i++) {
+    const x = (flowerRng() - 0.5) * 44;
+    const z = (flowerRng() - 0.5) * 68 - 10;
+    // Leave a charming gentle walking lane down the center path
+    if (Math.abs(x) < 1.8 && z > -24 && z < 8) continue;
+
+    const y = meadowHeight(x, z) + 0.18 + flowerRng() * 0.26;
+    const bName = bucketNames[Math.floor(flowerRng() * bucketNames.length)];
+    buckets[bName].push({
+      p: [x, y, z],
+      n: [(flowerRng() - 0.5) * 0.38, 1.0, (flowerRng() - 0.5) * 0.38],
+      s: 0.28 + flowerRng() * 0.34,
+      k: 0.72 + flowerRng() * 0.36,
+      d: 0
+    });
+  }
+
+  const gardenFlowerGroup = new THREE.Group();
+  for (const name of bucketNames) {
+    if (!buckets[name].length) continue;
+    gardenFlowerGroup.add(cluster(LILY, 4, GARDEN_COLORS[name], buckets[name], { edge: 0.2, sway: 0.08 }));
+  }
+  scene.add(gardenFlowerGroup);
+
+  // Softly swaying cherry-blossom & sunlit petal canopy drifting through the breeze
+  const petalCount = 260;
+  const petalGeo = new THREE.BufferGeometry();
+  const petalPos = new Float32Array(petalCount * 3);
+  const petalCol = new Float32Array(petalCount * 3);
+  const petalMeta = [];
+
+  for (let i = 0; i < petalCount; i++) {
+    petalPos[i * 3] = (Math.random() - 0.5) * 34;
+    petalPos[i * 3 + 1] = Math.random() * 12 + 0.5;
+    petalPos[i * 3 + 2] = (Math.random() - 0.5) * 48 - 10;
+
+    const c = Math.random() < 0.6
+      ? new THREE.Color("#ffb6c9")
+      : Math.random() < 0.5
+        ? new THREE.Color("#fff3cf")
+        : new THREE.Color("#ffd1b3");
+    petalCol[i * 3] = c.r;
+    petalCol[i * 3 + 1] = c.g;
+    petalCol[i * 3 + 2] = c.b;
+
+    petalMeta.push({
+      speedY: 0.35 + Math.random() * 0.55,
+      driftX: (Math.random() - 0.3) * 0.45,
+      phase: Math.random() * Math.PI * 2
+    });
+  }
+  petalGeo.setAttribute("position", new THREE.BufferAttribute(petalPos, 3));
+  petalGeo.setAttribute("color", new THREE.BufferAttribute(petalCol, 3));
+  const petalMat = new THREE.PointsMaterial({
+    size: 0.24,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false
+  });
+  const petalPoints = new THREE.Points(petalGeo, petalMat);
+  scene.add(petalPoints);
+
+  // ---------------------------------------------------------------------------
+  // 4. FLOATING 3D SUNLIT POLAROID MEMORY FRAMES (NO FUNERAL WREATHS!)
+  // ---------------------------------------------------------------------------
+  function buildTextureFromPortraitJSON(data) {
+    const size = 256;
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const g = c.getContext("2d");
+
+    // Soft bright garden cream base
+    g.fillStyle = "#fff8f4";
+    g.fillRect(0, 0, size, size);
+
+    const arr = data && Array.isArray(data.d) ? data.d : [];
+    for (let i = 0; i < arr.length; i++) {
+      const [wx, wy, , cr, cg, cb] = arr[i];
+      // Convert normalized portrait coords (-2.15..2.15) back to clean square image canvas
+      const u = (wx / 2.15) * 0.5 + 0.5;
+      const v = -((wy + 1.82) / 2.15) * 0.5 + 0.5;
+      const px = u * size;
+      const py = v * size;
+      g.fillStyle = `rgb(${Math.round(Math.min(1, cr) * 255)}, ${Math.round(Math.min(1, cg) * 255)}, ${Math.round(Math.min(1, cb) * 255)})`;
+      g.fillRect(px - 2.4, py - 2.4, 4.8, 4.8);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  function createPolaroidFrame(tex, captionText, x, z, rotY) {
+    const group = new THREE.Group();
+    const baseY = meadowHeight(x, z) + 2.95;
+    group.position.set(x, baseY, z);
+    group.rotation.y = rotY;
+    group.userData = { baseY, phase: Math.random() * Math.PI * 2 };
+
+    // Clean warm ivory Polaroid card backing
+    const frameW = 2.95;
+    const frameH = 3.55;
+    const frameMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(frameW, frameH, 0.08),
+      new THREE.MeshStandardMaterial({ color: 0xfffaf6, roughness: 0.45, metalness: 0.02 })
+    );
+    group.add(frameMesh);
+
+    // Crisp square photo surface
+    const photoMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.58, 2.58),
+      new THREE.MeshBasicMaterial({ map: tex })
+    );
+    photoMesh.position.set(0, 0.24, 0.045);
+    group.add(photoMesh);
+
+    // Subtle handwritten-feel caption strip on the Polaroid chin
+    const capC = document.createElement("canvas");
+    capC.width = 512;
+    capC.height = 100;
+    const cg = capC.getContext("2d");
+    cg.fillStyle = "#fffaf6";
+    cg.fillRect(0, 0, 512, 100);
+    cg.fillStyle = "#4d2738";
+    cg.textAlign = "center";
+    cg.textBaseline = "middle";
+    cg.font = "italic 600 44px 'Cormorant Garamond', Georgia, serif";
+    cg.fillText(captionText, 256, 52);
+
+    const capTex = new THREE.CanvasTexture(capC);
+    capTex.colorSpace = THREE.SRGBColorSpace;
+    const capMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.55, 0.5),
+      new THREE.MeshBasicMaterial({ map: capTex })
+    );
+    capMesh.position.set(0, -1.36, 0.045);
+    group.add(capMesh);
+
+    // Cheerful tiny pastel blossoms tucked on the top-right corner of the Polaroid!
+    const cornerItems = [
+      { p: [1.32, 1.56, 0.09], n: [0.1, 0.1, 1], s: 0.26, k: 1.0, d: 0 },
+      { p: [1.05, 1.66, 0.08], n: [-0.1, 0.2, 1], s: 0.2, k: 1.0, d: 0 }
+    ];
+    group.add(cluster(LILY, 4, GARDEN_COLORS.sakura, cornerItems, { edge: 0.15, sway: 0.03 }));
+
+    return group;
+  }
+
+  // Cheerful glowing sunlit 3D garden sign for the entrance & finale
+  function createGardenTitleBanner(title, subtitle, x, y, z) {
+    const c = document.createElement("canvas");
+    c.width = 1024;
+    c.height = 360;
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, 1024, 360);
+
     g.textAlign = "center";
     g.textBaseline = "middle";
+    g.fillStyle = "#e84a76";
+    g.font = "700 28px Inter, sans-serif";
+    g.fillText(subtitle, 512, 92);
 
-    const words = text.split(/\s+/).filter(Boolean);
-    let lines = [];
-    if (text === "NITHYASHREE") lines = ["NITHYA", "SHREE"];
-    else if (words.length >= 3) lines = [words[0], words[1], words.slice(2).join(" ")];
-    else if (words.length === 2 && text.length > 8) lines = [words[0], words[1]];
-    else lines = [text];
+    g.fillStyle = "#3a1f2b";
+    g.shadowColor = "rgba(255, 245, 232, 0.95)";
+    g.shadowBlur = 24;
+    g.font = "italic 600 132px 'Cormorant Garamond', Georgia, serif";
+    g.fillText(title, 512, 208);
 
-    const baseSize = lines.length === 3 ? 124 : lines.length === 2 ? 170 : 176;
-    g.font = `900 ${baseSize}px Inter, Arial Black, sans-serif`;
-    const maxW = Math.max(...lines.map((l) => g.measureText(l).width));
-    const fontSize = maxW > ow - 90 ? Math.floor(baseSize * ((ow - 90) / maxW)) : baseSize;
-    g.font = `900 ${fontSize}px Inter, Arial Black, sans-serif`;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(8.8, 3.1), mat);
+    mesh.position.set(x, y, z);
+    return mesh;
+  }
 
-    // Clean gap between stacked lines keeps every letter distinct
-    const gap = fontSize * 1.12;
-    const startY = oh / 2 - ((lines.length - 1) * gap) / 2;
-    lines.forEach((line, i) => {
-      g.fillText(line, ow / 2, startY + i * gap);
+  const introBanner = createGardenTitleBanner(config.herName || "Nithyashree", "HAPPY NEW YEAR · 2027", 0, 3.55, 2.2);
+  scene.add(introBanner);
+
+  // Build camera stops along a scenic gliding path through the sunlit 3D garden
+  let polaroidFrames = [];
+  let cameraStops = [];
+
+  function rebuildGardenStops(portraitDatas) {
+    polaroidFrames.forEach((f) => scene.remove(f));
+    polaroidFrames = [];
+
+    const captions = [
+      "my favorite smile",
+      "simple & real",
+      "calm & bright",
+      "blooming grace",
+      "the little moments"
+    ];
+
+    // Stagger Polaroids organically left/right along the sunlit garden path
+    const layout = [
+      { x: -1.6, z: -4.2, ry: 0.22 },
+      { x: 1.75, z: -9.8, ry: -0.24 },
+      { x: -1.55, z: -15.4, ry: 0.2 },
+      { x: 1.65, z: -21.0, ry: -0.22 },
+      { x: -1.2, z: -26.6, ry: 0.16 }
+    ];
+
+    cameraStops = [
+      { pos: new THREE.Vector3(0, 3.7, 10.6), look: new THREE.Vector3(0, 3.2, 1.5), label: "HAPPY NEW YEAR · 2027" }
+    ];
+
+    portraitDatas.forEach((data, i) => {
+      const slot = layout[i % layout.length];
+      const tex = buildTextureFromPortraitJSON(data);
+      const frame = createPolaroidFrame(tex, captions[i] || `memory ${i + 1}`, slot.x, slot.z, slot.ry);
+      scene.add(frame);
+      polaroidFrames.push(frame);
+
+      const frontOffset = new THREE.Vector3(Math.sin(slot.ry) * 0.4, 0.1, 6.4);
+      cameraStops.push({
+        pos: new THREE.Vector3(slot.x + frontOffset.x, frame.position.y + 0.15, slot.z + frontOffset.z),
+        look: new THREE.Vector3(slot.x, frame.position.y - 0.15, slot.z),
+        label: captions[i].toUpperCase()
+      });
     });
 
-    const data = g.getImageData(0, 0, ow, oh).data;
-    const valid = [];
-    const step = lines.length === 2 ? 3 : 2;
-    for (let y = 0; y < oh; y += step) {
-      for (let x = 0; x < ow; x += step) {
-        if (data[(y * ow + x) * 4] > 170) valid.push([x, y]);
-      }
-    }
-
-    const r = rand(seed);
-    const pts = [];
-    const norms = [];
-    const count = 4800;
-    const spanX = 5.4;
-    const spanY = lines.length === 2 ? 3.25 : 2.65;
-    const centerY = lines.length === 2 ? -1.85 : -1.55;
-
-    for (let i = 0; i < count; i++) {
-      if (!valid.length) break;
-      const pick = valid[Math.floor(r() * valid.length)];
-      const px = ((pick[0] - ow / 2) / ow) * spanX + (r() - 0.5) * 0.015;
-      const py = -((pick[1] - oh / 2) / oh) * spanY + centerY + (r() - 0.5) * 0.015;
-      const back = i % 6 === 0;
-      const pz = back ? -0.14 - r() * 0.08 : 0.1 + r() * 0.1;
-
-      pts.push([px, py, pz]);
-      norms.push([
-        (r() - 0.5) * 0.18,
-        0.16 + (r() - 0.5) * 0.18,
-        back ? -0.7 : 0.99
-      ]);
-    }
-    return buildFlowerGroup(pts, norms, seed, 0.64, true);
-  }
-
-  // True 3D volumetric parametric heart with outward-pointing normals
-  function buildHeartSculpture(seed = 33) {
-    const r = rand(seed);
-    const pts = [];
-    const norms = [];
-    const count = 3300;
-    const s = 0.125;
-
-    for (let i = 0; i < count; i++) {
-      const t = r() * Math.PI * 2;
-      const f = Math.pow(r(), 0.42);
-      const hx = 16 * Math.pow(Math.sin(t), 3) * f;
-      const hy = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * f;
-      const dome = Math.sqrt(Math.max(0.02, 1 - f * f * 0.85)) * 6.5;
-      const front = r() < 0.72;
-      const hz = front ? dome : -dome * 0.88;
-
-      pts.push([hx * s, hy * s - 1.85, hz * s * 0.85]);
-
-      const nx = hx * 0.08;
-      const ny = hy * 0.08;
-      const nz = front ? 0.92 : -0.92;
-      const len = Math.hypot(nx, ny, nz) || 1;
-      norms.push([nx / len, ny / len, nz / len]);
-    }
-
-    return buildFlowerGroup(pts, norms, seed, 1.06);
-  }
-
-  // Optional 3D Flower-Mosaic Portrait when user uploads her photo in Settings
-  function buildPortraitSculpture(img, seed = 44) {
-    const off = document.createElement("canvas");
-    const grid = 128;
-    off.width = grid;
-    off.height = grid;
-    const g = off.getContext("2d");
-    const side = Math.min(img.width, img.height);
-    g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, grid, grid);
-    const data = g.getImageData(0, 0, grid, grid).data;
-
-    const r = rand(seed);
-    const kinds = { red: [], pink: [], pearl: [], wine: [] };
-    const group = new THREE.Group();
-
-    let placed = 0;
-    let tries = 0;
-    while (placed < 3200 && tries < 24000) {
-      tries++;
-      const x = Math.floor(r() * grid);
-      const y = Math.floor(r() * grid);
-      const dx = (x / grid - 0.5) * 2;
-      const dy = (y / grid - 0.5) * 2;
-      if (Math.hypot(dx, dy) > 0.96) continue;
-
-      const idx = (y * grid + x) * 4;
-      const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
-      const kind = lum > 0.72 ? "pearl" : lum > 0.48 ? "pink" : lum > 0.24 ? "red" : "wine";
-      const px = dx * 2.15;
-      const py = -dy * 2.15 - 1.8;
-      const pz = (lum - 0.35) * 0.65;
-
-      kinds[kind].push({
-        p: [px, py, pz],
-        n: [(r() - 0.5) * 0.3, (r() - 0.5) * 0.3, 0.95],
-        s: FLOWER_SIZE * (0.72 + lum * 0.48),
-        k: 0.45 + lum * 0.95,
-        d: Math.min(1, Math.max(0, 0.25 - py) / 4.4)
-      });
-      placed++;
-    }
-
-    for (const k in kinds) {
-      if (!kinds[k].length) continue;
-      group.add(
-        cluster(LILY, 5, COLOURS[k], kinds[k]),
-        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
-      );
-    }
-    return group;
-  }
-
-  // Build crystal-clear 3D pixel portrait framed by a glowing 3D lily flower halo
-  function buildBakedPortraitSculpture(data, seed = 44) {
-    const r = rand(seed);
-    const group = new THREE.Group();
-    const arr = data && Array.isArray(data.d) ? data.d : [];
-
-    if (data && data.grid) {
-      const positions = new Float32Array(arr.length * 3);
-      const colors = new Float32Array(arr.length * 3);
-      const alphas = new Float32Array(arr.length);
-      const orders = new Float32Array(arr.length);
-
-      for (let i = 0; i < arr.length; i++) {
-        const [px, py, pz, cr, cg, cb, fade] = arr[i];
-        positions[i * 3] = px;
-        positions[i * 3 + 1] = py;
-        positions[i * 3 + 2] = pz;
-        colors[i * 3] = cr;
-        colors[i * 3 + 1] = cg;
-        colors[i * 3 + 2] = cb;
-        alphas[i] = fade;
-        orders[i] = Math.min(1, Math.max(0, 0.35 - py) / 4.4);
-      }
-
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
-      geo.setAttribute("aAlpha", new THREE.BufferAttribute(alphas, 1));
-      geo.setAttribute("order", new THREE.BufferAttribute(orders, 1));
-
-      const mat = new THREE.ShaderMaterial({
-        uniforms: {
-          time: { value: 0 },
-          light: { value: 1.12 },
-          uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
-          uScale: { value: Math.min(window.innerHeight, window.innerWidth) * 0.088 }
-        },
-        vertexShader: /* glsl */ `
-          attribute vec3 aColor;
-          attribute float aAlpha;
-          attribute float order;
-          uniform float light;
-          uniform float uPixelRatio;
-          uniform float uScale;
-          varying vec3 vColor;
-          varying float vAlpha;
-          varying float vLit;
-
-          void main() {
-            vColor = aColor;
-            vAlpha = aAlpha;
-            vLit = smoothstep(0.0, 0.25, light * 1.2 - order);
-            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-            gl_Position = projectionMatrix * mv;
-            gl_PointSize = clamp(uScale * uPixelRatio * (1.0 / max(1.0, -mv.z)) * 11.2, 2.2, 16.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          varying vec3 vColor;
-          varying float vAlpha;
-          varying float vLit;
-
-          void main() {
-            vec2 uv = gl_PointCoord - vec2(0.5);
-            float d = length(uv);
-            if (d > 0.48) discard;
-            // Crisp circular dot with subtle soft anti-aliased edge (zero overlapping blur!)
-            float disc = smoothstep(0.48, 0.30, d);
-            float reveal = mix(0.05, 1.0, vLit);
-            gl_FragColor = vec4(vColor * reveal * 1.08, disc * vAlpha * reveal);
-          }
-        `,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.NormalBlending
-      });
-
-      const points = new THREE.Points(geo, mat);
-      points.frustumCulled = false;
-      group.add(points);
-
-      // Delicate circular halo of glowing 3D lily flowers framing the portrait
-      const rimKinds = { red: [], pink: [], pearl: [] };
-      const rimCount = 260;
-      for (let i = 0; i < rimCount; i++) {
-        const a = (i / rimCount) * Math.PI * 2 + (r() - 0.5) * 0.08;
-        const rad = 2.02 + r() * 0.28;
-        const px = Math.cos(a) * rad;
-        const py = Math.sin(a) * rad - 1.82;
-        const pz = (r() - 0.5) * 0.22;
-        const e = r();
-        const k = e < 0.16 ? "pearl" : e < 0.5 ? "pink" : "red";
-        rimKinds[k].push({
-          p: [px, py, pz],
-          n: [Math.cos(a) * 0.3, Math.sin(a) * 0.3, 0.94],
-          s: FLOWER_SIZE * (0.68 + 0.36 * r()),
-          k: 0.72 + 0.36 * r(),
-          d: Math.min(1, Math.max(0, 0.35 - py) / 4.4)
-        });
-      }
-      for (const k in rimKinds) {
-        if (!rimKinds[k].length) continue;
-        group.add(
-          cluster(LILY, 5, COLOURS[k], rimKinds[k]),
-          cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], rimKinds[k], { edge: 0 })
-        );
-      }
-
-      return group;
-    }
-
-    if (data && data.rgb) {
-      const items = arr.map(([px, py, pz, cr, cg, cb]) => ({
-        p: [px, py, pz],
-        n: [(r() - 0.5) * 0.14, (r() - 0.5) * 0.14, 0.99],
-        s: FLOWER_SIZE * (0.64 + 0.16 * r()),
-        rgb: [cr, cg, cb],
-        d: Math.min(1, Math.max(0, 0.45 - py) / 4.4)
-      }));
-      group.add(portraitCluster(LILY, 4, items));
-      return group;
-    }
-
-    const kinds = { wine: [], red: [], pink: [], pearl: [] };
-    const mapKind = ["wine", "red", "pink", "pearl"];
-    for (let i = 0; i < arr.length; i++) {
-      const [px, py, pz, bright, kIdx] = arr[i];
-      const kind = mapKind[kIdx] || "pink";
-      kinds[kind].push({
-        p: [px, py, pz],
-        n: [(r() - 0.5) * 0.2, (r() - 0.5) * 0.2, 0.98],
-        s: FLOWER_SIZE * (kind === "pearl" ? 0.68 : 0.78) * (0.85 + 0.3 * r()),
-        k: bright,
-        d: Math.min(1, Math.max(0, 0.35 - py) / 4.4)
-      });
-    }
-    for (const k in kinds) {
-      if (!kinds[k].length) continue;
-      group.add(
-        cluster(LILY, 5, COLOURS[k], kinds[k]),
-        cluster(LILY_THREADS, 4, [COLOURS[k][1], COLOURS[k][2], [2.6, 1.7, 0.6]], kinds[k], { edge: 0 })
-      );
-    }
-    return group;
-  }
-
-  // ---------------------------------------------------------------------------
-  // SCENE ASSEMBLY
-  // ---------------------------------------------------------------------------
-  const heroTop = buildGlowingFlower();
-  const heroBottom = buildGlowingFlower();
-  heroBottom.position.y = DEEP;
-  const shaft = buildWayDownShaft();
-  scene.add(heroTop, heroBottom, shaft);
-
-  let sculptures = [];
-  let activeLabels = [];
-
-  function rebuildSculptures() {
-    sculptures.forEach((g) => scene.remove(g));
-    const portraitNodes = customPhotoImg
-      ? [buildPortraitSculpture(customPhotoImg, 44)]
-      : bakedPortraits.map((p, i) => buildBakedPortraitSculpture(p, 44 + i * 13));
-
-    sculptures = [
-      sampleTextSculpture(config.titleText, 21),
-      buildHeartSculpture(33),
-      ...portraitNodes,
-      sampleTextSculpture(config.closingText, 55),
-      sampleTextSculpture("MY FAV PERSON", 66)
-    ];
-    activeLabels = [
-      config.titleText.toUpperCase(),
-      "3D FLOWER HEART",
-      ...portraitNodes.map((_, i) => `MEMORY ${i + 1}`),
-      config.closingText.toUpperCase(),
-      "MY FAV PERSON"
-    ];
-    sculptures.forEach((g) => {
-      g.visible = false;
-      scene.add(g);
+    // Grand soaring sunset garden finale overlooking all blooms
+    cameraStops.push({
+      pos: new THREE.Vector3(0, 9.5, -18),
+      look: new THREE.Vector3(0, 2.2, -32),
+      label: "HERE'S TO 2027"
     });
+
+    chapterCount = cameraStops.length;
     buildDots();
-    buildCodeStream();
+    updateDots();
     brandTag.textContent = config.herName.trim()
       ? `FOR ${config.herName.trim().toUpperCase()}`
-      : "FOR MY FAV PERSON";
+      : "HAPPY NEW YEAR 2027";
   }
 
+  // ---------------------------------------------------------------------------
+  // 5. UI, WORD-BY-WORD CINEMATIC QUOTES & OPTIONAL CHIMES
+  // ---------------------------------------------------------------------------
   function buildDots() {
     sceneDotsEl.innerHTML = "";
-    activeLabels.forEach((label, i) => {
+    for (let i = 0; i < chapterCount; i++) {
       const btn = document.createElement("button");
-      btn.className = "scene-dot" + (i === cycleCount % sculptures.length ? " active" : "");
-      btn.setAttribute("aria-label", label);
+      btn.className = "scene-dot" + (i === activeChapter ? " active" : "");
+      btn.setAttribute("aria-label", `Chapter ${i + 1}`);
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        cycleCount = i;
-        simTime = 0.01;
-        updateDots();
-        advanceQuote();
+        goToChapter(i);
       });
       sceneDotsEl.appendChild(btn);
-    });
+    }
   }
 
   function updateDots() {
-    const idx = cycleCount % sculptures.length;
-    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, i) => d.classList.toggle("active", i === idx));
-    sceneLabel.textContent = activeLabels[idx] || "";
+    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, i) => {
+      d.classList.toggle("active", i === activeChapter);
+    });
+    const stop = cameraStops[activeChapter];
+    sceneLabel.textContent = stop ? stop.label : "";
   }
 
-  // Smooth monotone cubic Hermite spline interpolation through CAMERA keyframes
-  function at(key, t) {
-    let i = 0;
-    while (i < CAMERA.length - 2 && t > CAMERA[i + 1].t) i++;
-    const a = CAMERA[i];
-    const b = CAMERA[i + 1];
-    const slope = (j) => {
-      const l = CAMERA[j - 1];
-      const c = CAMERA[j];
-      const n = CAMERA[j + 1];
-      if (!l || !n) return 0;
-      const s = (c[key] - l[key]) / (c.t - l.t);
-      const e = (n[key] - c[key]) / (n.t - c.t);
-      return s * e <= 0 ? 0 : (2 * s * e) / (s + e);
-    };
-    const h = b.t - a.t;
-    const u = (t - a.t) / h;
-    const u2 = u * u;
-    const u3 = u2 * u;
-    return (
-      (2 * u3 - 3 * u2 + 1) * a[key] +
-      (u3 - 2 * u2 + u) * h * slope(i) +
-      (3 * u2 - 2 * u3) * b[key] +
-      (u3 - u2) * h * slope(i + 1)
-    );
+  function escapeHtml(s) {
+    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
 
-  const smooth = (a, b, x) => {
-    const v = Math.min(1, Math.max(0, (x - a) / (b - a)));
-    return v * v * (3 - 2 * v);
-  };
-
-  // ---------------------------------------------------------------------------
-  // QUOTES, POETIC CODE & AMBIENT CHIMES
-  // ---------------------------------------------------------------------------
   function showQuote(idx) {
     const list = config.quotes.length ? config.quotes : DEFAULT_QUOTES;
     const chIdx = idx % list.length;
@@ -680,26 +531,18 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
       quoteText.innerHTML = words
         .map(
           (w, i) =>
-            `<span class="q-word" style="--wd:${i * 48}ms">${escapeHtml(i === 0 ? "“" + w : i === words.length - 1 ? w + "”" : w)}</span>`
+            `<span class="q-word" style="--wd:${i * 44}ms">${escapeHtml(i === 0 ? "“" + w : i === words.length - 1 ? w + "”" : w)}</span>`
         )
         .join("");
       quotePill.classList.remove("fading");
-    }, 340);
+    }, 300);
   }
 
-  function advanceQuote() {
-    const idx = cycleCount % Math.max(1, sculptures.length);
-    quoteIndex = idx;
-    quoteTimer = 0;
-    showQuote(idx);
-  }
-
-  function escapeHtml(s) {
-    return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  }
-
-  function buildCodeStream() {
-    // Code panel removed per user preference
+  function goToChapter(idx) {
+    activeChapter = (idx + chapterCount) % chapterCount;
+    holdTimer = 0;
+    updateDots();
+    showQuote(activeChapter);
   }
 
   function startAmbientAudio() {
@@ -714,12 +557,11 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
     const chords = [
       [261.63, 329.63, 392.0, 493.88],
-      [220.0, 261.63, 329.63, 392.0],
-      [174.61, 220.0, 261.63, 329.63],
-      [196.0, 246.94, 293.66, 392.0]
+      [293.66, 369.99, 440.0, 523.25],
+      [329.63, 392.0, 493.88, 587.33],
+      [261.63, 329.63, 392.0, 523.25]
     ];
     let cIdx = 0;
-
     const playChord = () => {
       if (!audioEnabled || !audioCtx) return;
       const now = audioCtx.currentTime;
@@ -731,18 +573,17 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
         osc.type = i % 2 === 0 ? "sine" : "triangle";
         osc.frequency.setValueAtTime(freq, now);
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(0.022 / (i * 0.35 + 1), now + 1.5);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.9);
+        gain.gain.linearRampToValueAtTime(0.022 / (i * 0.35 + 1), now + 1.4);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.8);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
-        osc.start(now + i * 0.16);
-        osc.stop(now + 5.2);
+        osc.start(now + i * 0.14);
+        osc.stop(now + 5.1);
       });
     };
-
     playChord();
     clearInterval(chimeTimer);
-    chimeTimer = setInterval(playChord, 4400);
+    chimeTimer = setInterval(playChord, 4200);
   }
 
   function stopAmbientAudio() {
@@ -753,141 +594,74 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   }
 
   // ---------------------------------------------------------------------------
-  // MAIN LOOP
+  // 6. SMOOTH CINEMATIC DRONE / DOLLY GARDEN ANIMATION LOOP
   // ---------------------------------------------------------------------------
-  function draw() {
-    const now = performance.now();
-    const dt = Math.min((now - lastPerf) / 1000, 0.05);
-    lastPerf = now;
+  const clock = new THREE.Clock();
+  const smoothLook = new THREE.Vector3(0, 3.2, 1.5);
+  let elapsed = 0;
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
 
     if (!paused) {
-      if (started) {
-        const prevCycle = Math.floor(simTime / LOOP_SECONDS);
-        simTime += dt;
-        const newCycle = Math.floor(simTime / LOOP_SECONDS);
-        if (newCycle > prevCycle) {
-          cycleCount = (cycleCount + 1) % sculptures.length;
-          updateDots();
-          advanceQuote();
-        }
-      } else {
-        // Gentle idle showcase behind the welcome card
-        simTime += dt * 0.12;
-        if (simTime > 1.2) simTime = 0;
+      elapsed += dt;
+      holdTimer += dt;
+      if (holdTimer >= HOLD_SECONDS && chapterCount > 0) {
+        goToChapter(activeChapter + 1);
       }
-    }
 
-    const t = started ? (simTime % LOOP_SECONDS) / LOOP_SECONDS : 0.04;
-    const inside = t > 0.43;
-
-    // Choreograph centered quote: shine during the hero moment, fade cleanly during the flower dive!
-    if (started && !paused) {
-      const shouldHideQuote = t > 0.24 && t < 0.72;
-      if (shouldHideQuote && !quotePill.classList.contains("fading")) {
-        quotePill.classList.add("fading");
-      } else if (!shouldHideQuote && quotePill.classList.contains("fading") && t >= 0.72) {
-        quotePill.classList.remove("fading");
-      }
-    }
-
-    const curIdx = cycleCount % sculptures.length;
-    const nextIdx = (cycleCount + 1) % sculptures.length;
-
-    sculptures.forEach((g, i) => {
-      if (i === curIdx && !inside && t < 0.37) {
-        g.visible = true;
-        g.position.y = 0;
-      } else if (i === nextIdx && inside) {
-        g.visible = true;
-        g.position.y = DEEP;
-      } else {
-        g.visible = false;
-      }
-    });
-
-    // Heartbeat breathing when heart sculpture is active
-    const heartIdx = 1;
-    if (sculptures[heartIdx].visible) {
-      const beat = 1 + Math.pow(Math.max(0, Math.sin(now * 0.0032)), 6) * 0.055;
-      sculptures[heartIdx].scale.setScalar(beat);
-    }
-
-    heroTop.visible = t < 0.39;
-    heroBottom.visible = t > 0.34;
-    shaft.visible = t > 0.31 && t < 0.48;
-
-    const light = inside ? smooth(0.68, 0.88, t) * 1.12 : 1.12;
-    scene.traverse((o) => {
-      if (o.material && o.material.uniforms && o.material.uniforms.time) {
-        o.material.uniforms.time.value = now / 1000;
-      }
-    });
-    sculptures.forEach((g) => {
-      g.children.forEach((m) => {
-        if (m.material && m.material.uniforms && m.material.uniforms.light) {
-          m.material.uniforms.light.value = light;
+      // Gently float garden blossoms & drifting sunlit petals
+      gardenFlowerGroup.traverse((o) => {
+        if (o.material && o.material.uniforms && o.material.uniforms.time) {
+          o.material.uniforms.time.value = elapsed;
         }
       });
+
+      const posArr = petalGeo.attributes.position.array;
+      for (let i = 0; i < petalCount; i++) {
+        const m = petalMeta[i];
+        posArr[i * 3] += Math.sin(elapsed * 0.8 + m.phase) * dt * 0.35 + m.driftX * dt;
+        posArr[i * 3 + 1] -= m.speedY * dt;
+        if (posArr[i * 3 + 1] < 0.2) {
+          posArr[i * 3 + 1] = 11.5;
+          posArr[i * 3] = (Math.random() - 0.5) * 34;
+        }
+      }
+      petalGeo.attributes.position.needsUpdate = true;
+    }
+
+    // Subtle living breeze sway on floating Polaroids & banner
+    introBanner.position.y = 3.55 + Math.sin(elapsed * 0.9) * 0.12;
+    polaroidFrames.forEach((f) => {
+      f.position.y = f.userData.baseY + Math.sin(elapsed * 1.15 + f.userData.phase) * 0.14;
+      f.rotation.z = Math.sin(elapsed * 0.75 + f.userData.phase) * 0.032;
     });
 
-    const a = (at("tilt", t) * Math.PI) / 180;
-    const far = at("far", t) * (1 + (wide - 1) * Math.cos(a));
-    // Shift framing slightly downward on portrait mobile so flowers sit above the quote/code overlay
-    const mobileLift = isMobilePortrait ? -1.15 * Math.cos(a) : 0;
-    const y = at("y", t) + mobileLift;
+    // Smooth cinematic drone glide to active garden stop (+ gentle cursor sway)
+    const stop = cameraStops[activeChapter];
+    if (stop) {
+      const targetPos = stop.pos.clone();
+      targetPos.x += mouseX * 0.65;
+      targetPos.y += mouseY * 0.28 + Math.sin(elapsed * 0.6) * 0.08;
+      camera.position.lerp(targetPos, Math.min(1, dt * 1.35));
+      smoothLook.lerp(stop.look, Math.min(1, dt * 1.8));
+      camera.lookAt(smoothLook);
+    }
 
-    // Subtle gentle pointer sway when viewing front sculpture
-    const swayAmt = Math.max(0, 1 - t * 2.5) * 0.85;
-    camera.position.set(
-      mouseX * swayAmt,
-      y + far * Math.sin(a) + mouseY * swayAmt * 0.45,
-      far * Math.cos(a)
-    );
-    camera.up.set(0, Math.cos(a), -Math.sin(a));
-    camera.lookAt(
-      0,
-      camera.position.y - Math.sin(a),
-      camera.position.z - Math.cos(a)
-    );
-
-    composer.render();
+    renderer.render(scene, camera);
   }
 
   // ---------------------------------------------------------------------------
-  // EVENTS & DRAWER
+  // 7. INTERACTION & CUSTOMIZE DRAWER
   // ---------------------------------------------------------------------------
-  function openDrawer() {
-    nameInput.value = config.herName;
-    titleInput.value = config.titleText;
-    closingInput.value = config.closingText;
-    quotesInput.value = config.quotes.join("\n");
-    customizeDrawer.classList.add("open");
-    drawerBackdrop.classList.add("open");
-    customizeDrawer.setAttribute("aria-hidden", "false");
-  }
-
-  function closeDrawer() {
-    customizeDrawer.classList.remove("open");
-    drawerBackdrop.classList.remove("open");
-    customizeDrawer.setAttribute("aria-hidden", "true");
-  }
-
   window.addEventListener("pointermove", (e) => {
     mouseX = (e.clientX / window.innerWidth - 0.5) * 2;
     mouseY = -(e.clientY / window.innerHeight - 0.5) * 2;
   });
 
-  // Tap canvas to smoothly jump ahead to the dive!
   renderer.domElement.addEventListener("click", () => {
-    if (!started) return;
-    const t = (simTime % LOOP_SECONDS) / LOOP_SECONDS;
-    if (t < 0.25) simTime = Math.floor(simTime / LOOP_SECONDS) * LOOP_SECONDS + LOOP_SECONDS * 0.26;
-    else if (t > 0.72) {
-      cycleCount = (cycleCount + 1) % sculptures.length;
-      simTime = 0.26 * LOOP_SECONDS;
-      updateDots();
-      advanceQuote();
-    }
+    goToChapter(activeChapter + 1);
   });
 
   pauseBtn.addEventListener("click", (e) => {
@@ -905,38 +679,20 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
   customizeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    openDrawer();
+    nameInput.value = config.herName;
+    titleInput.value = config.titleText;
+    closingInput.value = config.closingText;
+    quotesInput.value = config.quotes.join("\n");
+    customizeDrawer.classList.add("open");
+    drawerBackdrop.classList.add("open");
   });
 
+  function closeDrawer() {
+    customizeDrawer.classList.remove("open");
+    drawerBackdrop.classList.remove("open");
+  }
   closeDrawerBtn.addEventListener("click", closeDrawer);
   drawerBackdrop.addEventListener("click", closeDrawer);
-
-  photoInput.addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        customPhotoImg = img;
-        photoStatus.textContent = `Loaded: ${file.name} (3D Flower Portrait ready!)`;
-        rebuildSculptures();
-        cycleCount = 2;
-        simTime = 0.01;
-        updateDots();
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-
-  clearPhotoBtn.addEventListener("click", () => {
-    customPhotoImg = null;
-    photoInput.value = "";
-    photoStatus.textContent = "Using sculpted 3D flowers";
-    rebuildSculptures();
-    updateDots();
-  });
 
   applyBtn.addEventListener("click", () => {
     config.herName = nameInput.value.trim();
@@ -945,28 +701,13 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     const cleaned = quotesInput.value.split("\n").map((s) => s.trim()).filter(Boolean);
     config.quotes = cleaned.length ? cleaned : [...DEFAULT_QUOTES];
     saveConfig();
-    rebuildSculptures();
-    cycleCount = 0;
-    simTime = 0.01;
-    updateDots();
-    showQuote(0);
+    showQuote(activeChapter);
     closeDrawer();
   });
 
   resetBtn.addEventListener("click", () => {
     config = { ...DEFAULT_CONFIG, quotes: [...DEFAULT_QUOTES] };
-    customPhotoImg = null;
-    photoInput.value = "";
-    photoStatus.textContent = "Using sculpted 3D flowers";
     saveConfig();
-    nameInput.value = config.herName;
-    titleInput.value = config.titleText;
-    closingInput.value = config.closingText;
-    quotesInput.value = config.quotes.join("\n");
-    rebuildSculptures();
-    cycleCount = 0;
-    simTime = 0.01;
-    updateDots();
     showQuote(0);
   });
 
@@ -975,17 +716,9 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
       if (e.key === "Escape") closeDrawer();
       return;
     }
-    if (e.key === "ArrowRight") {
-      cycleCount = (cycleCount + 1) % sculptures.length;
-      simTime = 0.01;
-      updateDots();
-      advanceQuote();
-    } else if (e.key === "ArrowLeft") {
-      cycleCount = (cycleCount - 1 + sculptures.length) % sculptures.length;
-      simTime = 0.01;
-      updateDots();
-      advanceQuote();
-    } else if (e.key === " ") {
+    if (e.key === "ArrowRight") goToChapter(activeChapter + 1);
+    else if (e.key === "ArrowLeft") goToChapter(activeChapter - 1);
+    else if (e.key === " ") {
       e.preventDefault();
       paused = !paused;
       pauseIcon.textContent = paused ? "▶" : "❚❚";
@@ -993,11 +726,10 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     }
   });
 
-  // Boot (load all 5 baked crisp 3D pixel portraits in parallel)
-  rebuildSculptures();
-  updateDots();
+  // Boot sunlit garden immediately, then populate all 5 floating Polaroid frames
+  rebuildGardenStops([]);
   showQuote(0);
-  renderer.setAnimationLoop(draw);
+  animate();
 
   Promise.all(
     PORTRAIT_FILES.map((url) =>
@@ -1008,10 +740,8 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   ).then((results) => {
     const valid = results.filter((d) => d && Array.isArray(d.d) && d.d.length);
     if (valid.length) {
-      bakedPortraits = valid;
-      photoStatus.textContent = `${valid.length} baked 3D portraits active`;
-      rebuildSculptures();
-      updateDots();
+      photoStatus.textContent = `${valid.length} sunlit Polaroid memories loaded`;
+      rebuildGardenStops(valid);
     }
   });
 })();
