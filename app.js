@@ -8,7 +8,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "nithyashree_flowers_3d_v5";
+  const STORAGE_KEY = "nithyashree_flowers_3d_v6";
   const LOOP_SECONDS = 12;
   const FLOWER_SIZE = 0.095;
   const GLOW = 0.3;
@@ -41,7 +41,11 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   const DEFAULT_QUOTES = [
     "Happy New Year, Nithyashree — may every morning this year greet you with warmth, calm, and a great day ahead.",
     "Thank you for being one of the brightest parts of how last year ended — quietly grateful our paths crossed.",
-    "Some people turn ordinary moments into the best part of the day — you do that just by being yourself.",
+    "Some people turn ordinary moments into the best part of the day — you do that effortlessly.",
+    "Every simple conversation with you feels like a little pause from the noise of the world.",
+    "Even the sky feels a little calmer around good energy — keep shining quietly, just the way you do.",
+    "Flowers look right at home around you — gentle, vibrant, and genuinely unforgettable.",
+    "Here's to more easy laughs, sweet detours, and little moments that stay warm in memory.",
     "No big speech or promise — just wanted to honestly tell you I genuinely like you and value having you around.",
     "Carry every good memory forward and leave anything heavy behind — may this new year feel like sunshine after rain."
   ];
@@ -49,9 +53,21 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   const CHAPTER_TAGS = [
     "I · HAPPY NEW YEAR · 2027",
     "II · GRATEFUL FOR LAST YEAR",
-    "III · THE BRIGHTEST PART",
-    "IV · NO PRESSURE, JUST HONESTY",
-    "V · HERE'S TO A FRESH BEGINNING"
+    "III · MY FAVORITE SMILE",
+    "IV · SIMPLE & REAL",
+    "V · CALM & BRIGHT",
+    "VI · BLOOMING GRACE",
+    "VII · THE LITTLE MOMENTS",
+    "VIII · NO PRESSURE, JUST HONESTY",
+    "IX · HERE'S TO 2027"
+  ];
+
+  const PORTRAIT_FILES = [
+    "./portrait.json",
+    "./portrait-2.json",
+    "./portrait-3.json",
+    "./portrait-4.json",
+    "./portrait-5.json"
   ];
 
   const DEFAULT_CONFIG = {
@@ -90,7 +106,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   // State
   let config = loadConfig();
   let customPhotoImg = null;
-  let bakedPortraitData = null;
+  let bakedPortraits = [];
   let started = true;
   let paused = false;
   let simTime = 0;
@@ -564,23 +580,21 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
   function rebuildSculptures() {
     sculptures.forEach((g) => scene.remove(g));
-    const portraitNode = customPhotoImg
-      ? buildPortraitSculpture(customPhotoImg, 44)
-      : bakedPortraitData
-        ? buildBakedPortraitSculpture(bakedPortraitData, 44)
-        : null;
+    const portraitNodes = customPhotoImg
+      ? [buildPortraitSculpture(customPhotoImg, 44)]
+      : bakedPortraits.map((p, i) => buildBakedPortraitSculpture(p, 44 + i * 13));
 
     sculptures = [
       sampleTextSculpture(config.titleText, 21),
       buildHeartSculpture(33),
-      ...(portraitNode ? [portraitNode] : []),
+      ...portraitNodes,
       sampleTextSculpture(config.closingText, 55),
       sampleTextSculpture("MY FAV PERSON", 66)
     ];
     activeLabels = [
       config.titleText.toUpperCase(),
       "3D FLOWER HEART",
-      ...(portraitNode ? ["NITHYASHREE"] : []),
+      ...portraitNodes.map((_, i) => `MEMORY ${i + 1}`),
       config.closingText.toUpperCase(),
       "MY FAV PERSON"
     ];
@@ -979,23 +993,25 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
     }
   });
 
-  // Boot (load baked 3D flower-pixel portrait automatically)
+  // Boot (load all 5 baked crisp 3D pixel portraits in parallel)
   rebuildSculptures();
   updateDots();
   showQuote(0);
   renderer.setAnimationLoop(draw);
 
-  fetch("./portrait.json")
-    .then((r) => (r.ok ? r.json() : null))
-    .then((data) => {
-      if (data && Array.isArray(data.d) && data.d.length) {
-        bakedPortraitData = data;
-        photoStatus.textContent = `Baked 3D portrait active (${data.d.length} flowers)`;
-        rebuildSculptures();
-        updateDots();
-      }
-    })
-    .catch(() => {
-      // gracefully continue without baked portrait if missing
-    });
+  Promise.all(
+    PORTRAIT_FILES.map((url) =>
+      fetch(url)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+    )
+  ).then((results) => {
+    const valid = results.filter((d) => d && Array.isArray(d.d) && d.d.length);
+    if (valid.length) {
+      bakedPortraits = valid;
+      photoStatus.textContent = `${valid.length} baked 3D portraits active`;
+      rebuildSculptures();
+      updateDots();
+    }
+  });
 })();
