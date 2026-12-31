@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>For My Favorite Person</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Fullscreen procedural flower canvas -->
+  <canvas id="sceneCanvas" aria-label="Animated glowing flower tribute"></canvas>
+
+  <!-- Subtle radial vignette overlay -->
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- Minimal top bar -->
+  <header class="top-bar">
+    <div class="scene-dots" id="sceneDots" role="tablist" aria-label="Scene navigation"></div>
+    <div class="top-actions">
+      <button id="audioBtn" class="icon-btn" title="Toggle soft ambient music" aria-label="Toggle soft ambient music">
+        <span class="btn-icon" id="audioIcon">♪</span>
+      </button>
+      <button id="pauseBtn" class="icon-btn" title="Pause or resume animation" aria-label="Pause or resume animation">
+        <span class="btn-icon" id="pauseIcon">❚❚</span>
+      </button>
+      <button id="customizeBtn" class="icon-btn" title="Customize text, photo & quotes" aria-label="Customize text, photo & quotes">
+        <span class="btn-icon">⚙</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Soft welcome overlay (starts the experience smoothly) -->
+  <div class="intro-overlay" id="introOverlay">
+    <div class="intro-card">
+      <div class="intro-eyebrow">Made just for you</div>
+      <h1 class="intro-title">Hey, my favorite person</h1>
+      <p class="intro-sub">
+        Not a grand promise or a proposal—just a quiet little corner of the internet
+        to tell you how genuinely much I like you and appreciate you.
+      </p>
+      <button id="startBtn" class="primary-btn">
+        Open this <span class="sparkle">✦</span>
+      </button>
+      <p class="intro-hint">Tap anywhere or use arrows to move between scenes</p>
+    </div>
+  </div>
+
+  <!-- Floating caption / feel-good quote band -->
+  <section class="story-band" aria-live="polite">
+    <div class="quote-pill" id="quotePill">
+      <span class="quote-tag" id="quoteTag">NOTE</span>
+      <p class="quote-text" id="quoteText"></p>
+    </div>
+  </section>
+
+  <!-- Scrolling poetic code block (inspired by the reel) -->
+  <aside class="code-panel" aria-label="Poetic Python code">
+    <div class="code-viewport">
+      <pre class="code-stream" id="codeStream"></pre>
+    </div>
+  </aside>
+
+  <!-- Subtle bottom hint -->
+  <footer class="bottom-hint" id="bottomHint">
+    <span id="sceneLabel">MY FAV PERSON</span>
+    <span class="dot-sep">·</span>
+    <span>tap to dive deeper</span>
+  </footer>
+
+  <!-- Slide-out Customization Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <section class="customize-drawer" id="customizeDrawer" aria-hidden="true">
+    <div class="drawer-header">
+      <h2>Personalize</h2>
+      <button id="closeDrawerBtn" class="icon-btn" aria-label="Close customization drawer">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <label class="field">
+        <span>Her name (optional)</span>
+        <input type="text" id="nameInput" placeholder="e.g., Priya" maxlength="28" />
+      </label>
+
+      <label class="field">
+        <span>Opening flower text (Scene 1)</span>
+        <input type="text" id="titleInput" value="MY FAV PERSON" maxlength="20" />
+      </label>
+
+      <label class="field">
+        <span>Warm message (Scene 4)</span>
+        <input type="text" id="closingInput" value="I LIKE YOU" maxlength="20" />
+      </label>
+
+      <div class="field">
+        <span>Her photo for Flower Portrait (Scene 3)</span>
+        <p class="field-hint">Processed 100% locally in your browser—nothing is uploaded.</p>
+        <div class="photo-actions">
+          <label class="secondary-btn file-btn">
+            Choose Photo
+            <input type="file" id="photoInput" accept="image/*" hidden />
+          </label>
+          <button id="clearPhotoBtn" class="text-btn" type="button">Use Default Bloom</button>
+        </div>
+        <div class="photo-status" id="photoStatus">Using default glowing flower bloom</div>
+      </div>
+
+      <label class="field">
+        <span>Feel-good quotes (one per line)</span>
+        <textarea id="quotesInput" rows="7"></textarea>
+      </label>
+
+      <div class="drawer-footer-actions">
+        <button id="applyBtn" class="primary-btn full-width" type="button">Save & Apply</button>
+        <button id="resetBtn" class="secondary-btn full-width" type="button">Reset Defaults</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="app.js"></script>
+</body>
+</html>
