@@ -3,15 +3,23 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>For Nithyashree — My Favorite Person</title>
+  <title>For Nithyashree — 3D Universe of Blooms</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,400;1,500&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <!-- Fullscreen 3D-perspective cinematic flower canvas -->
-  <canvas id="sceneCanvas" aria-label="Cinematic glowing flower tribute for Nithyashree"></canvas>
+  <!-- Fullscreen WebGL Three.js canvas -->
+  <div id="webglRoot" aria-label="Interactive 3D glowing flower tribute for Nithyashree"></div>
 
   <!-- Subtle filmic letterbox + radial vignette + grain -->
   <div class="vignette" aria-hidden="true"></div>
@@ -21,13 +29,13 @@
 
   <!-- Minimal top bar -->
   <header class="top-bar">
-    <div class="brand-tag">FOR NITHYASHREE</div>
+    <div class="brand-tag" id="brandTag">FOR NITHYASHREE</div>
     <div class="scene-dots" id="sceneDots" role="tablist" aria-label="Scene navigation"></div>
     <div class="top-actions">
       <button id="audioBtn" class="icon-btn" title="Toggle soft ambient music" aria-label="Toggle soft ambient music">
-        <span class="btn-icon" id="audioIcon">♪</span>
+        <span class="btn-icon">♪</span>
       </button>
-      <button id="pauseBtn" class="icon-btn" title="Pause or resume animation" aria-label="Pause or resume animation">
+      <button id="pauseBtn" class="icon-btn" title="Pause or resume auto-morph" aria-label="Pause or resume auto-morph">
         <span class="btn-icon" id="pauseIcon">❚❚</span>
       </button>
       <button id="customizeBtn" class="icon-btn" title="Customize text, photo & quotes" aria-label="Customize text, photo & quotes">
@@ -36,19 +44,19 @@
     </div>
   </header>
 
-  <!-- Soft welcome overlay (starts the cinematic experience + audio smoothly) -->
+  <!-- Soft welcome overlay -->
   <div class="intro-overlay" id="introOverlay">
     <div class="intro-card">
-      <div class="intro-eyebrow">Made with light & code</div>
+      <div class="intro-eyebrow">Real-time 3D WebGL · Made with light</div>
       <h1 class="intro-title">For Nithyashree</h1>
       <p class="intro-sub">
-        Not a grand promise or a proposal—just a quiet little universe of blooms
+        Not a grand promise or a proposal—just a quiet little 3D universe of blooms
         to tell you how genuinely much I like you and appreciate having you around.
       </p>
       <button id="startBtn" class="primary-btn">
-        Enter <span class="sparkle">✦</span>
+        Enter 3D <span class="sparkle">✦</span>
       </button>
-      <p class="intro-hint">Move cursor to orbit · Tap to dive deeper</p>
+      <p class="intro-hint">Drag to orbit 360° · Scroll to zoom · Tap Next or wait</p>
     </div>
   </div>
 
@@ -71,7 +79,7 @@
   <footer class="bottom-hint" id="bottomHint">
     <span id="sceneLabel">NITHYASHREE</span>
     <span class="dot-sep">·</span>
-    <span>tap to dive</span>
+    <span>drag to orbit 3D · press → to morph</span>
   </footer>
 
   <!-- Slide-out Customization Drawer -->
@@ -89,26 +97,26 @@
       </label>
 
       <label class="field">
-        <span>Opening flower text (Scene 1)</span>
+        <span>Opening 3D text (Scene 1)</span>
         <input type="text" id="titleInput" value="NITHYASHREE" maxlength="20" />
       </label>
 
       <label class="field">
-        <span>Warm message (Scene 4)</span>
+        <span>Warm 3D message (Scene 4)</span>
         <input type="text" id="closingInput" value="I LIKE YOU" maxlength="20" />
       </label>
 
       <div class="field">
-        <span>Her photo for 3D Flower Portrait (Scene 3)</span>
-        <p class="field-hint">Processed 100% locally in your browser—nothing is uploaded.</p>
+        <span>Her photo for 3D Portrait (Scene 3)</span>
+        <p class="field-hint">Converted to glowing 3D particles locally in your browser.</p>
         <div class="photo-actions">
           <label class="secondary-btn file-btn">
             Choose Photo
             <input type="file" id="photoInput" accept="image/*" hidden />
           </label>
-          <button id="clearPhotoBtn" class="text-btn" type="button">Use Default Bloom</button>
+          <button id="clearPhotoBtn" class="text-btn" type="button">Use 3D Lotus Rose</button>
         </div>
-        <div class="photo-status" id="photoStatus">Using 3D celestial flower galaxy</div>
+        <div class="photo-status" id="photoStatus">Using 3D mathematical lotus rose</div>
       </div>
 
       <label class="field">
@@ -117,12 +125,12 @@
       </label>
 
       <div class="drawer-footer-actions">
-        <button id="applyBtn" class="primary-btn full-width" type="button">Save & Apply</button>
+        <button id="applyBtn" class="primary-btn full-width" type="button">Save & Rebuild 3D</button>
         <button id="resetBtn" class="secondary-btn full-width" type="button">Reset Defaults</button>
       </div>
     </div>
   </section>
 
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

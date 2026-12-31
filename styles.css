@@ -32,13 +32,19 @@ body {
   touch-action: manipulation;
 }
 
-#sceneCanvas {
+#webglRoot,
+#webglRoot canvas {
   position: fixed;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
-  cursor: pointer;
+  cursor: grab;
+}
+
+#webglRoot:active,
+#webglRoot canvas:active {
+  cursor: grabbing;
 }
 
 .vignette {

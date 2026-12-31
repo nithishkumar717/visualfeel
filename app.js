@@ -1,7 +1,18 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "fav_person_flowers_v2";
+  const STORAGE_KEY = "fav_person_flowers_3d_v1";
+  const PARTICLE_COUNT = 22000;
+  const SCENE_COUNT = 5;
+  const SCENE_HOLD_MS = 6800;
+  const MORPH_MS = 2350;
 
   const DEFAULT_QUOTES = [
     "Nithyashree, some people feel like sunshine without even trying — you're one of them.",
@@ -23,23 +34,8 @@
     quotes: [...DEFAULT_QUOTES]
   };
 
-  const SCENE_COUNT = 5;
-  const SCENE_HOLD_MS = 6200;
-  const DIVE_MS = 2250;
-
-  // Color palettes for layered flower sprites
-  const PALETTES = [
-    { outer: "#4f0618", mid: "#8c1030", inner: "#d92b56", core: "#ffcf7f" }, // deep velvet crimson
-    { outer: "#7a0c28", mid: "#c21b45", inner: "#f54d77", core: "#ffe6ad" }, // ruby rose
-    { outer: "#9e1f40", mid: "#e0486c", inner: "#ff85a2", core: "#fff0c4" }, // rose coral
-    { outer: "#bf5873", mid: "#f090aa", inner: "#ffd3de", core: "#fff8db" }, // soft blush
-    { outer: "#c8868f", mid: "#f5ccd2", inner: "#fff4f6", core: "#ffd980" }, // ivory cream
-    { outer: "#c28d40", mid: "#f2cb7a", inner: "#fff0ba", core: "#ffffff" }  // warm champagne gold
-  ];
-
   // DOM references
-  const canvas = document.getElementById("sceneCanvas");
-  const ctx = canvas.getContext("2d");
+  const webglRoot = document.getElementById("webglRoot");
   const introOverlay = document.getElementById("introOverlay");
   const startBtn = document.getElementById("startBtn");
   const sceneDotsEl = document.getElementById("sceneDots");
@@ -55,7 +51,7 @@
   const quoteText = document.getElementById("quoteText");
   const codeStream = document.getElementById("codeStream");
   const sceneLabel = document.getElementById("sceneLabel");
-  const brandTagEl = document.querySelector(".brand-tag");
+  const brandTag = document.getElementById("brandTag");
 
   // Drawer inputs
   const nameInput = document.getElementById("nameInput");
@@ -70,44 +66,26 @@
 
   // State
   let config = loadConfig();
-  let width = 0;
-  let height = 0;
-  let dpr = 1;
-  let sharpSprites = [];
-  let bokehSprites = [];
-  let scenes = [[], [], [], [], []];
   let customPhotoImg = null;
-  let starField = [];
-  let vortexPetals = [];
-  let warpStreaks = [];
-  let fiberThreads = [];
-
   let currentScene = 0;
-  let phase = "hold"; // "hold" | "dive"
+  let nextScene = 0;
+  let morphing = false;
   let phaseElapsed = 0;
-  let totalTime = 0;
-  let lastFrame = 0;
-  let paused = false;
   let started = false;
-
+  let paused = false;
   let quoteIndex = 0;
   let quoteTimer = 0;
   let codeScrollY = 0;
-
-  // Interactive mouse / touch parallax targets
-  let pointerX = 0;
-  let pointerY = 0;
-  let smoothPointerX = 0;
-  let smoothPointerY = 0;
+  let isUserDragging = false;
+  let dragCooldown = 0;
 
   // Ambient Web Audio state
   let audioCtx = null;
   let audioEnabled = false;
   let chimeTimer = null;
 
-  // Hide customize button if ?view=1
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("view") === "1") {
+  // Hide customize button when sharing clean link (?view=1)
+  if (new URLSearchParams(window.location.search).get("view") === "1") {
     customizeBtn.style.display = "none";
   }
 
@@ -137,125 +115,356 @@
     }
   }
 
-  function rand(min, max) {
-    return min + Math.random() * (max - min);
+  // ---------------------------------------------------------------------------
+  // 1. THREE.JS SCENE, RENDERER, CAMERA, LIGHTING & UNREAL BLOOM POST-PROCESSING
+  // ---------------------------------------------------------------------------
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color("#050103");
+  scene.fog = new THREE.FogExp2("#080105", 0.022);
+
+  const camera = new THREE.PerspectiveCamera(
+    52,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    180
+  );
+  camera.position.set(0, 1.8, 22);
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    powerPreference: "high-performance"
+  });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  webglRoot.appendChild(renderer.domElement);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.055;
+  controls.enablePan = false;
+  controls.minDistance = 8;
+  controls.maxDistance = 38;
+  controls.target.set(0, 0.2, 0);
+
+  controls.addEventListener("start", () => {
+    isUserDragging = true;
+    dragCooldown = 4.0;
+  });
+  controls.addEventListener("end", () => {
+    isUserDragging = false;
+  });
+
+  // UnrealBloomPass composer (cinematic glowing HDR aesthetic)
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.92, // strength
+    0.58, // radius
+    0.18  // threshold
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+
+  // 3D Lighting for real curved petals & hero lotus
+  const ambientLight = new THREE.AmbientLight(0xffb8cc, 0.55);
+  scene.add(ambientLight);
+
+  const coreLight = new THREE.PointLight(0xffe1a8, 26, 36, 1.4);
+  coreLight.position.set(0, 4.6, 1.5);
+  scene.add(coreLight);
+
+  const crimsonRim = new THREE.PointLight(0xff245c, 22, 40, 1.5);
+  crimsonRim.position.set(-9, -3, -6);
+  scene.add(crimsonRim);
+
+  const goldRim = new THREE.PointLight(0xf6c970, 18, 40, 1.5);
+  goldRim.position.set(9, 2, -6);
+  scene.add(goldRim);
+
+  // ---------------------------------------------------------------------------
+  // 2. REAL 3D HERO LOTUS FLOWER WITH GLOWING FIBER-OPTIC GOLD STAMENS
+  // ---------------------------------------------------------------------------
+  const heroFlower = new THREE.Group();
+  heroFlower.position.set(0, 5.1, 0);
+  scene.add(heroFlower);
+
+  function createCurvedPetalGeometry(length = 1.65, width = 0.56) {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.bezierCurveTo(width, length * 0.25, width * 0.9, length * 0.78, 0, length);
+    shape.bezierCurveTo(-width * 0.9, length * 0.78, -width, length * 0.25, 0, 0);
+
+    const geom = new THREE.ShapeGeometry(shape, 14);
+    const pos = geom.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const t = py / length;
+      // Cupped upward lotus curve
+      const pz = Math.pow(t, 1.8) * 0.55 - (px * px) * 0.42;
+      pos.setZ(i, pz);
+    }
+    geom.computeVertexNormals();
+    return geom;
   }
 
-  // Generate sharp focal flower sprites + soft out-of-focus bokeh sprites
-  function createSprites() {
-    const size = 96;
-    const half = size / 2;
+  const outerPetalGeo = createCurvedPetalGeometry(2.05, 0.72);
+  const innerPetalGeo = createCurvedPetalGeometry(1.45, 0.54);
 
-    sharpSprites = PALETTES.map((pal, idx) => {
-      const c = document.createElement("canvas");
-      c.width = size;
-      c.height = size;
-      const g = c.getContext("2d");
+  const outerPetalMat = new THREE.MeshStandardMaterial({
+    color: 0xffbfd0,
+    emissive: 0xff5e8c,
+    emissiveIntensity: 0.72,
+    roughness: 0.25,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.86
+  });
 
-      const glow = g.createRadialGradient(half, half, 4, half, half, half);
-      glow.addColorStop(0, pal.inner + "66");
-      glow.addColorStop(0.5, pal.mid + "26");
-      glow.addColorStop(1, "rgba(0,0,0,0)");
-      g.fillStyle = glow;
-      g.beginPath();
-      g.arc(half, half, half, 0, Math.PI * 2);
-      g.fill();
+  const innerPetalMat = new THREE.MeshStandardMaterial({
+    color: 0xfff3f0,
+    emissive: 0xffe4b8,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.94
+  });
 
-      const outerCount = 8 + (idx % 2);
-      for (let i = 0; i < outerCount; i++) {
-        const angle = (i / outerCount) * Math.PI * 2;
-        g.save();
-        g.translate(half, half);
-        g.rotate(angle);
-        const pg = g.createLinearGradient(0, -4, 0, -35);
-        pg.addColorStop(0, pal.outer);
-        pg.addColorStop(0.55, pal.mid);
-        pg.addColorStop(1, pal.inner);
-        g.fillStyle = pg;
-        g.beginPath();
-        g.ellipse(0, -19, 9.2, 16.5, 0, 0, Math.PI * 2);
-        g.fill();
-        g.restore();
-      }
+  for (let i = 0; i < 12; i++) {
+    const p = new THREE.Mesh(outerPetalGeo, outerPetalMat);
+    p.rotation.y = (i / 12) * Math.PI * 2;
+    p.rotation.x = 1.18;
+    heroFlower.add(p);
+  }
+  for (let i = 0; i < 8; i++) {
+    const p = new THREE.Mesh(innerPetalGeo, innerPetalMat);
+    p.rotation.y = (i / 8) * Math.PI * 2 + 0.38;
+    p.rotation.x = 0.82;
+    heroFlower.add(p);
+  }
 
-      const innerCount = 6;
-      for (let i = 0; i < innerCount; i++) {
-        const angle = (i / innerCount) * Math.PI * 2 + 0.42;
-        g.save();
-        g.translate(half, half);
-        g.rotate(angle);
-        const pg = g.createLinearGradient(0, -2, 0, -23);
-        pg.addColorStop(0, pal.mid);
-        pg.addColorStop(0.68, pal.inner);
-        pg.addColorStop(1, "#fff8f6");
-        g.fillStyle = pg;
-        g.beginPath();
-        g.ellipse(0, -11.5, 6.2, 11.2, 0, 0, Math.PI * 2);
-        g.fill();
-        g.restore();
-      }
+  // Luminous glowing pearl core
+  const coreMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 24, 24),
+    new THREE.MeshBasicMaterial({ color: 0xfff7dc })
+  );
+  coreMesh.position.y = 0.14;
+  heroFlower.add(coreMesh);
 
-      const cg = g.createRadialGradient(half, half, 1, half, half, 8.5);
-      cg.addColorStop(0, "#ffffff");
-      cg.addColorStop(0.42, pal.core);
-      cg.addColorStop(1, pal.outer + "00");
-      g.fillStyle = cg;
-      g.beginPath();
-      g.arc(half, half, 8.5, 0, Math.PI * 2);
-      g.fill();
+  // 72 curved 3D golden fiber-optic stamens shooting upwards with glowing tips
+  const tipPositions = [];
+  const tipColors = [];
+  const stamenGroup = new THREE.Group();
+  heroFlower.add(stamenGroup);
 
-      g.fillStyle = "#fff6d8";
-      for (let i = 0; i < 7; i++) {
-        const a = (i / 7) * Math.PI * 2;
-        g.beginPath();
-        g.arc(half + Math.cos(a) * 4.8, half + Math.sin(a) * 4.8, 1.15, 0, Math.PI * 2);
-        g.fill();
-      }
+  for (let i = 0; i < 72; i++) {
+    const goldenAngle = i * 2.399963229728653;
+    const rad = Math.sqrt(i / 72) * 1.45;
+    const height = 2.0 + Math.cos((rad / 1.45) * Math.PI * 0.5) * 1.7 + Math.random() * 0.55;
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(Math.cos(goldenAngle) * 0.16, 0.12, Math.sin(goldenAngle) * 0.16),
+      new THREE.Vector3(Math.cos(goldenAngle) * rad * 0.45, height * 0.58, Math.sin(goldenAngle) * rad * 0.45),
+      new THREE.Vector3(Math.cos(goldenAngle) * rad, height, Math.sin(goldenAngle) * rad)
+    );
+    const pts = curve.getPoints(14);
+    const lGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const lMat = new THREE.LineBasicMaterial({
+      color: i % 3 === 0 ? 0xfff2cc : 0xffd085,
+      transparent: true,
+      opacity: 0.42
+    });
+    stamenGroup.add(new THREE.Line(lGeo, lMat));
 
-      return c;
+    const end = pts[pts.length - 1];
+    tipPositions.push(end.x, end.y, end.z);
+    const c = new THREE.Color().setHSL(0.11 + Math.random() * 0.04, 0.9, 0.88);
+    tipColors.push(c.r, c.g, c.b);
+  }
+
+  const tipsGeo = new THREE.BufferGeometry();
+  tipsGeo.setAttribute("position", new THREE.Float32BufferAttribute(tipPositions, 3));
+  tipsGeo.setAttribute("color", new THREE.Float32BufferAttribute(tipColors, 3));
+  const tipsMat = new THREE.PointsMaterial({
+    size: 0.18,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  stamenGroup.add(new THREE.Points(tipsGeo, tipsMat));
+
+  // ---------------------------------------------------------------------------
+  // 3. FLOATING 3D TUMBLING ROSE PETALS (InstancedMesh)
+  // ---------------------------------------------------------------------------
+  const PETAL_INSTANCES = 190;
+  const floatingPetalGeo = createCurvedPetalGeometry(0.42, 0.18);
+  const floatingPetalMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xd92652,
+    emissiveIntensity: 0.45,
+    roughness: 0.35,
+    metalness: 0.08,
+    side: THREE.DoubleSide
+  });
+
+  const petalField = new THREE.InstancedMesh(floatingPetalGeo, floatingPetalMat, PETAL_INSTANCES);
+  const petalData = [];
+  const dummy = new THREE.Object3D();
+  const tempColor = new THREE.Color();
+
+  for (let i = 0; i < PETAL_INSTANCES; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const radius = 5.5 + Math.random() * 21;
+    petalData.push({
+      radius,
+      theta,
+      y: (Math.random() - 0.5) * 19,
+      speedY: 0.25 + Math.random() * 0.55,
+      orbitSpeed: (Math.random() * 0.18 + 0.05) * (i % 2 === 0 ? 1 : -1),
+      rotX: Math.random() * Math.PI * 2,
+      rotY: Math.random() * Math.PI * 2,
+      rotZ: Math.random() * Math.PI * 2,
+      spinX: (Math.random() - 0.5) * 1.4,
+      spinY: (Math.random() - 0.5) * 1.4,
+      scale: 0.65 + Math.random() * 1.1
     });
 
-    bokehSprites = PALETTES.map((pal) => {
-      const c = document.createElement("canvas");
-      c.width = 64;
-      c.height = 64;
-      const g = c.getContext("2d");
-      const bg = g.createRadialGradient(32, 32, 2, 32, 32, 32);
-      bg.addColorStop(0, pal.inner + "99");
-      bg.addColorStop(0.45, pal.mid + "55");
-      bg.addColorStop(1, "rgba(0,0,0,0)");
-      g.fillStyle = bg;
-      g.beginPath();
-      g.arc(32, 32, 32, 0, Math.PI * 2);
-      g.fill();
-      return c;
-    });
+    const hueRoll = Math.random();
+    if (hueRoll < 0.45) tempColor.set("#c91d4a");
+    else if (hueRoll < 0.78) tempColor.set("#ff6e93");
+    else if (hueRoll < 0.92) tempColor.set("#ffd4df");
+    else tempColor.set("#f7d488");
+    petalField.setColorAt(i, tempColor);
   }
+  petalField.instanceColor.needsUpdate = true;
+  scene.add(petalField);
 
-  function makePoint3D(x, y, z, size, spriteIdx, alpha = 1) {
-    return {
-      x,
-      y,
-      z,
-      baseX: x,
-      baseY: y,
-      baseZ: z,
-      size,
-      spriteIdx,
-      rot: rand(0, Math.PI * 2),
-      rotSpeed: rand(-0.35, 0.35),
-      phase: rand(0, Math.PI * 2),
-      alpha,
-      drift: rand(2.2, 6.2)
-    };
+  // Deep-space golden stardust halo
+  const starCount = 1200;
+  const starPos = new Float32Array(starCount * 3);
+  const starCol = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const r = 18 + Math.random() * 44;
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(2 * Math.random() - 1);
+    starPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    starPos[i * 3 + 1] = r * Math.cos(ph);
+    starPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+
+    const sc = Math.random() < 0.55 ? new THREE.Color("#f6d591") : new THREE.Color("#ffbfd0");
+    starCol[i * 3] = sc.r;
+    starCol[i * 3 + 1] = sc.g;
+    starCol[i * 3 + 2] = sc.b;
   }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute("color", new THREE.BufferAttribute(starCol, 3));
+  const starMat = new THREE.PointsMaterial({
+    size: 0.16,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const starField = new THREE.Points(starGeo, starMat);
+  scene.add(starField);
 
-  // Build 3D extruded floral text (front + depth layers)
-  function buildTextScene3D(rawText, paletteBias = "crimson") {
+  // ---------------------------------------------------------------------------
+  // 4. GPU-ACCELERATED GLSL MORPHING 3D PARTICLE SCULPTURE (22,000 POINTS!)
+  // ---------------------------------------------------------------------------
+  const vertexShader = /* glsl */ `
+    attribute vec3 aTarget;
+    attribute vec3 aColorA;
+    attribute vec3 aColorB;
+    attribute float aSize;
+    attribute float aSeed;
+
+    uniform float uTime;
+    uniform float uMorph;
+    uniform float uBeat;
+    uniform float uPixelRatio;
+
+    varying vec3 vColor;
+    varying float vAlpha;
+
+    void main() {
+      // Smooth cubic ease
+      float t = uMorph * uMorph * (3.0 - 2.0 * uMorph);
+      vec3 pos = mix(position, aTarget, t);
+
+      // Dramatic swirling curl turbulence during morph transitions
+      float swirl = sin(t * 3.14159265);
+      float angle = swirl * (2.6 + aSeed * 1.9);
+      float cs = cos(angle);
+      float sn = sin(angle);
+      pos.xz = mat2(cs, -sn, sn, cs) * pos.xz;
+      pos += vec3(
+        sin(uTime * 1.8 + aSeed * 14.0),
+        cos(uTime * 1.5 + aSeed * 11.0),
+        sin(uTime * 1.3 + aSeed * 19.0)
+      ) * swirl * 2.4;
+
+      // Subtle living breathing motion + heartbeat pulse
+      pos *= uBeat;
+      pos.y += sin(uTime * 1.2 + aSeed * 6.28) * 0.08;
+      pos.x += cos(uTime * 0.9 + aSeed * 6.28) * 0.05;
+
+      vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+
+      float dist = max(1.0, -mvPosition.z);
+      gl_PointSize = clamp(aSize * uPixelRatio * (185.0 / dist), 1.5, 42.0);
+
+      vColor = mix(aColorA, aColorB, t);
+      float twinkle = 0.8 + 0.2 * sin(uTime * 3.0 + aSeed * 31.4);
+      vAlpha = twinkle;
+    }
+  `;
+
+  const fragmentShader = /* glsl */ `
+    varying vec3 vColor;
+    varying float vAlpha;
+
+    void main() {
+      vec2 uv = gl_PointCoord - vec2(0.5);
+      float d = length(uv);
+      if (d > 0.5) discard;
+
+      // Soft luminous flower-spark core with crisp center glow
+      float glow = pow(max(0.0, 1.0 - d * 2.0), 2.15);
+      vec3 finalCol = mix(vColor, vec3(1.0, 0.96, 0.9), smoothstep(0.22, 0.0, d) * 0.72);
+      gl_FragColor = vec4(finalCol, glow * vAlpha * 0.92);
+    }
+  `;
+
+  const morphMat = new THREE.ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    uniforms: {
+      uTime: { value: 0 },
+      uMorph: { value: 0 },
+      uBeat: { value: 1 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+
+  // Shape generators returning { positions: Float32Array, colors: Float32Array }
+  function sampleTextShape3D(rawText, paletteMode = "crimson") {
     const text = (rawText || "NITHYASHREE").trim().toUpperCase();
     const off = document.createElement("canvas");
-    const ow = 980;
-    const oh = 400;
+    const ow = 1024;
+    const oh = 360;
     off.width = ow;
     off.height = oh;
     const g = off.getContext("2d");
@@ -268,597 +477,275 @@
 
     const words = text.split(/\s+/).filter(Boolean);
     let lines = [];
-    if (words.length >= 3) {
-      lines = [words[0], words[1], words.slice(2).join(" ")];
-    } else if (words.length === 2 && text.length > 9) {
-      lines = [words[0], words[1]];
-    } else {
-      lines = [text];
-    }
+    if (words.length >= 3) lines = [words[0], words[1], words.slice(2).join(" ")];
+    else if (words.length === 2 && text.length > 9) lines = [words[0], words[1]];
+    else lines = [text];
 
-    const baseSize = lines.length === 3 ? 112 : lines.length === 2 ? 148 : 168;
+    const baseSize = lines.length === 3 ? 112 : lines.length === 2 ? 142 : 158;
     g.font = `900 ${baseSize}px Inter, Arial Black, sans-serif`;
     const maxW = Math.max(...lines.map((l) => g.measureText(l).width));
     const fontSize = maxW > ow - 70 ? Math.floor(baseSize * ((ow - 70) / maxW)) : baseSize;
     g.font = `900 ${fontSize}px Inter, Arial Black, sans-serif`;
 
-    const gap = fontSize * 0.98;
+    const gap = fontSize * 0.96;
     const startY = oh / 2 - ((lines.length - 1) * gap) / 2;
     lines.forEach((line, i) => g.fillText(line, ow / 2, startY + i * gap));
 
     const data = g.getImageData(0, 0, ow, oh).data;
-    const step = lines.length === 3 ? 11 : 12;
-    const points = [];
-    const worldScale = 0.72;
-
-    for (let y = 0; y < oh; y += step) {
-      for (let x = 0; x < ow; x += step) {
-        if (data[(y * ow + x) * 4] > 140) {
-          const isEdge = y > step && data[((y - step) * ow + x) * 4] < 90;
-          const wx = (x - ow / 2) * worldScale + rand(-2.5, 2.5);
-          const wy = (y - oh / 2) * worldScale - 18 + rand(-2.5, 2.5);
-
-          // Front sculptural relief layer
-          const wz = rand(-22, 26);
-          let spriteIdx;
-          if (isEdge && Math.random() < 0.5) {
-            spriteIdx = Math.random() < 0.55 ? 4 : 5;
-          } else if (paletteBias === "warm") {
-            const r = Math.random();
-            spriteIdx = r < 0.25 ? 5 : r < 0.55 ? 3 : r < 0.8 ? 2 : 1;
-          } else {
-            const r = Math.random();
-            spriteIdx = r < 0.28 ? 0 : r < 0.56 ? 1 : r < 0.78 ? 2 : r < 0.92 ? 3 : 4;
-          }
-
-          points.push(makePoint3D(wx, wy, wz, rand(17, 27), spriteIdx, 1));
-
-          // Extruded dark back-volume petal on 25% of samples for real 3D thickness
-          if (Math.random() < 0.26) {
-            points.push(makePoint3D(wx, wy, wz - rand(28, 52), rand(18, 28), 0, 0.78));
-          }
-        }
+    const valid = [];
+    for (let y = 0; y < oh; y += 3) {
+      for (let x = 0; x < ow; x += 3) {
+        if (data[(y * ow + x) * 4] > 140) valid.push([x, y]);
       }
     }
 
-    // Orbiting blossom halo around the text
-    for (let i = 0; i < 80; i++) {
-      const a = rand(0, Math.PI * 2);
-      const r = rand(240, 440);
-      points.push(
-        makePoint3D(
-          Math.cos(a) * r,
-          Math.sin(a) * r * 0.52 - 20,
-          rand(-220, 180),
-          rand(10, 20),
-          i % 4 === 0 ? 5 : i % 2 === 0 ? 4 : 2,
-          0.72
-        )
-      );
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    const col = new THREE.Color();
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      if (i < PARTICLE_COUNT * 0.94 && valid.length) {
+        const pick = valid[Math.floor(Math.random() * valid.length)];
+        const wx = ((pick[0] - ow / 2) / ow) * 19.5 + (Math.random() - 0.5) * 0.14;
+        const wy = -((pick[1] - oh / 2) / oh) * 7.1 - 0.5 + (Math.random() - 0.5) * 0.14;
+        const wz = (Math.random() - 0.5) * 1.45;
+        positions[i * 3] = wx;
+        positions[i * 3 + 1] = wy;
+        positions[i * 3 + 2] = wz;
+
+        const r = Math.random();
+        if (paletteMode === "gold") {
+          if (r < 0.35) col.set("#f7d58b");
+          else if (r < 0.7) col.set("#ff89a6");
+          else col.set("#fff4eb");
+        } else {
+          if (r < 0.34) col.set("#e62458");
+          else if (r < 0.68) col.set("#ff6e93");
+          else if (r < 0.9) col.set("#ffd1de");
+          else col.set("#ffe8b0");
+        }
+      } else {
+        // Orbiting halo sparks around the text
+        const a = Math.random() * Math.PI * 2;
+        const rad = 6 + Math.random() * 8;
+        positions[i * 3] = Math.cos(a) * rad;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * 8;
+        positions[i * 3 + 2] = Math.sin(a) * rad * 0.6;
+        col.set("#ffd98f");
+      }
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
-    return points;
+    return { positions, colors };
   }
 
-  // True volumetric 3D floral beating heart (front & back thickness!)
-  function buildVolumetricHeart3D() {
-    const points = [];
-    const scale = 12.6;
-    const rings = 11;
+  // True 3D parametric volumetric heart sculpture
+  function sampleHeartShape3D() {
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    const col = new THREE.Color();
 
-    for (let r = 0; r < rings; r++) {
-      const f = 1 - r / rings;
-      const samples = Math.floor(145 * (0.32 + f * 0.85));
-
-      // Dome thickness peaks in the heart center and tapers at the edge
-      const thickness = Math.sqrt(Math.max(0.02, 1 - f * f * 0.88)) * 96;
-
-      for (let i = 0; i < samples; i++) {
-        const t = (i / samples) * Math.PI * 2 + rand(-0.02, 0.02);
-        const hx = 16 * Math.pow(Math.sin(t), 3) * f;
-        const hy = -(
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      if (i < PARTICLE_COUNT * 0.9) {
+        const t = Math.random() * Math.PI * 2;
+        const shell = Math.pow(Math.random(), 0.38);
+        const hx = 16 * Math.pow(Math.sin(t), 3) * shell;
+        const hy = (
           13 * Math.cos(t) -
           5 * Math.cos(2 * t) -
           2 * Math.cos(3 * t) -
           Math.cos(4 * t)
-        ) * f;
+        ) * shell;
 
-        const wx = hx * scale + rand(-4, 4);
-        const wy = hy * scale - 24 + rand(-4, 4);
+        // Smooth rounded 3D front/back heart volume
+        const thickness = Math.sqrt(Math.max(0, 1 - shell * shell * 0.72)) * 4.4;
+        const z = (Math.random() < 0.5 ? 1 : -1) * thickness * (0.35 + Math.random() * 0.65);
 
-        const highlight = hx < 3.5 && hy < -1 && f > 0.35;
-        let spriteIdx;
-        if (highlight && Math.random() < 0.6) spriteIdx = Math.random() < 0.4 ? 4 : 3;
-        else if (f > 0.84) spriteIdx = Math.random() < 0.5 ? 0 : 1;
-        else {
-          const roll = Math.random();
-          spriteIdx = roll < 0.28 ? 0 : roll < 0.6 ? 1 : roll < 0.84 ? 2 : 3;
-        }
+        positions[i * 3] = hx * 0.42;
+        positions[i * 3 + 1] = hy * 0.42 - 0.5;
+        positions[i * 3 + 2] = z * 0.88;
 
-        // Front hemisphere bloom
-        points.push(makePoint3D(wx, wy, thickness + rand(-10, 10), rand(18, 29), spriteIdx, 1));
-
-        // Back hemisphere bloom for real 3D rotation depth
-        if (i % 2 === 0) {
-          points.push(
-            makePoint3D(wx, wy, -thickness + rand(-10, 10), rand(17, 26), Math.max(0, spriteIdx - 1), 0.84)
-          );
-        }
+        const r = Math.random();
+        if (shell > 0.82) col.set(r < 0.4 ? "#ffd6e2" : "#ff4575");
+        else if (r < 0.35) col.set("#c91442");
+        else if (r < 0.72) col.set("#ff4f7f");
+        else if (r < 0.9) col.set("#ff9eb8");
+        else col.set("#ffe6a8");
+      } else {
+        // Golden orbital ring around the heart
+        const a = Math.random() * Math.PI * 2;
+        const r = 7.4 + (Math.random() - 0.5) * 0.8;
+        positions[i * 3] = Math.cos(a) * r;
+        positions[i * 3 + 1] = Math.sin(a * 2) * 0.8 - 0.6;
+        positions[i * 3 + 2] = Math.sin(a) * r;
+        col.set("#f7d58b");
       }
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
-    // Orbiting golden stardust ring around the heart
-    for (let i = 0; i < 60; i++) {
-      const a = (i / 60) * Math.PI * 2;
-      const rad = 250 + rand(-14, 14);
-      points.push(makePoint3D(Math.cos(a) * rad, Math.sin(a) * 58 - 10, Math.sin(a) * rad, rand(8, 14), 5, 0.72));
-    }
-
-    return points;
+    return { positions, colors };
   }
 
-  // Scene 3: 3D Rippling Celestial Flower Galaxy OR Uploaded Photo 3D Relief Portrait
-  function buildGalaxyOrPortrait3D() {
+  // 3D Mathematical Blooming Lotus Rose OR Uploaded Photo 3D Relief Portrait
+  function sampleLotusOrPortrait3D() {
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    const col = new THREE.Color();
+
     if (customPhotoImg) {
       const off = document.createElement("canvas");
-      const grid = 48;
+      const grid = 148;
       off.width = grid;
       off.height = grid;
       const g = off.getContext("2d");
-
       const side = Math.min(customPhotoImg.width, customPhotoImg.height);
       const sx = (customPhotoImg.width - side) / 2;
       const sy = (customPhotoImg.height - side) / 2;
       g.drawImage(customPhotoImg, sx, sy, side, side, 0, 0, grid, grid);
-
       const data = g.getImageData(0, 0, grid, grid).data;
-      const points = [];
-      const span = 350;
-      const cell = span / grid;
 
-      for (let y = 0; y < grid; y++) {
-        for (let x = 0; x < grid; x++) {
-          const dx = (x - grid / 2) / (grid / 2);
-          const dy = (y - grid / 2) / (grid / 2);
-          const dist = Math.hypot(dx, dy);
-          if (dist > 0.98) continue;
+      let ptr = 0;
+      let attempts = 0;
+      while (ptr < PARTICLE_COUNT && attempts < PARTICLE_COUNT * 6) {
+        attempts++;
+        const x = Math.floor(Math.random() * grid);
+        const y = Math.floor(Math.random() * grid);
+        const nx = (x / grid - 0.5) * 2;
+        const ny = (y / grid - 0.5) * 2;
+        if (Math.hypot(nx, ny) > 0.96) continue;
 
-          const idx = (y * grid + x) * 4;
-          const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+        const idx = (y * grid + x) * 4;
+        const lum = (0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2]) / 255;
+        if (Math.random() > lum * 0.92 + 0.12) continue;
 
-          let spriteIdx;
-          if (lum > 0.78) spriteIdx = 4;
-          else if (lum > 0.6) spriteIdx = 3;
-          else if (lum > 0.44) spriteIdx = 2;
-          else if (lum > 0.26) spriteIdx = 1;
-          else spriteIdx = 0;
+        positions[ptr * 3] = nx * 6.5;
+        positions[ptr * 3 + 1] = -ny * 6.5 - 0.4;
+        positions[ptr * 3 + 2] = (lum - 0.35) * 3.4;
 
-          const alpha = dist > 0.8 ? Math.max(0.25, 1 - (dist - 0.8) * 3.8) : 1;
-          // Bright facial features gently pop forward in Z
-          const wz = (lum - 0.35) * 78;
-          points.push(
-            makePoint3D(
-              (x - grid / 2) * cell,
-              (y - grid / 2) * cell - 20,
-              wz,
-              11 + lum * 13,
-              spriteIdx,
-              alpha
-            )
-          );
-        }
+        // Rose-tinted luminous portrait grading
+        col.setRGB(
+          Math.min(1, lum * 1.15 + 0.18),
+          Math.min(1, lum * 0.85 + 0.08),
+          Math.min(1, lum * 0.9 + 0.12)
+        );
+        colors[ptr * 3] = col.r;
+        colors[ptr * 3 + 1] = col.g;
+        colors[ptr * 3 + 2] = col.b;
+        ptr++;
       }
-      return points;
+      return { positions, colors };
     }
 
-    // Default: Stunning 3D tilted phyllotaxis flower galaxy
-    const points = [];
-    const goldenAngle = 2.399963229728653;
-    const count = 640;
+    // Mathematical 3D Blooming Rose / Lotus Surface
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const u = (i / PARTICLE_COUNT) * Math.PI * 22;
+      const v = i / PARTICLE_COUNT;
+      const petalMod = 0.55 + 0.45 * Math.sin(u * 5.0 / 22.0 * Math.PI * 2);
+      const r = Math.sqrt(v) * 7.2 * (0.72 + 0.34 * Math.cos(u * 0.25));
+      const height = (1.0 - v) * 3.2 - Math.cos(r * 0.9) * 1.25 + petalMod * 0.85;
 
-    for (let i = 0; i < count; i++) {
-      const f = i / count;
-      const r = Math.sqrt(f) * 280;
-      const a = i * goldenAngle;
-      const wave = Math.sin(f * Math.PI * 3.5) * 38;
-      const wx = Math.cos(a) * r;
-      const wy = Math.sin(a) * r * 0.66 - 24 + wave * 0.55;
-      const wz = Math.sin(a * 2 + f * 4) * 52 + (1 - f) * 72;
+      positions[i * 3] = Math.cos(u) * r;
+      positions[i * 3 + 1] = height - 1.4;
+      positions[i * 3 + 2] = Math.sin(u) * r;
 
-      let spriteIdx;
-      if (f < 0.12) spriteIdx = 5;
-      else if (f < 0.28) spriteIdx = 4;
-      else if (f < 0.52) spriteIdx = 3;
-      else if (f < 0.76) spriteIdx = 2;
-      else if (f < 0.91) spriteIdx = 1;
-      else spriteIdx = 0;
+      if (v < 0.14) col.set("#fff0bf");
+      else if (v < 0.36) col.set("#ffd1df");
+      else if (v < 0.68) col.set("#ff5e8a");
+      else col.set("#b3123f");
 
-      points.push(makePoint3D(wx, wy, wz, 11 + (1 - f) * 16, spriteIdx, 0.95));
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
     }
 
-    return points;
+    return { positions, colors };
   }
 
-  function buildAllScenes() {
-    scenes = [
-      buildTextScene3D(config.titleText, "crimson"),
-      buildVolumetricHeart3D(),
-      buildGalaxyOrPortrait3D(),
-      buildTextScene3D(config.closingText, "warm"),
-      buildTextScene3D("MY FAV PERSON", "crimson")
+  let shapeLibrary = [];
+  let particleSystem = null;
+  let particleGeo = null;
+
+  function buildAllShapes() {
+    shapeLibrary = [
+      sampleTextShape3D(config.titleText, "crimson"),
+      sampleHeartShape3D(),
+      sampleLotusOrPortrait3D(),
+      sampleTextShape3D(config.closingText, "gold"),
+      sampleTextShape3D("MY FAV PERSON", "crimson")
     ];
-    buildCodeStream();
-    brandTagEl.textContent = config.herName.trim()
+
+    if (!particleGeo) {
+      particleGeo = new THREE.BufferGeometry();
+      const seeds = new Float32Array(PARTICLE_COUNT);
+      const sizes = new Float32Array(PARTICLE_COUNT);
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        seeds[i] = Math.random();
+        sizes[i] = 0.2 + Math.random() * 0.42;
+      }
+
+      particleGeo.setAttribute("position", new THREE.BufferAttribute(shapeLibrary[0].positions.slice(), 3));
+      particleGeo.setAttribute("aTarget", new THREE.BufferAttribute(shapeLibrary[0].positions.slice(), 3));
+      particleGeo.setAttribute("aColorA", new THREE.BufferAttribute(shapeLibrary[0].colors.slice(), 3));
+      particleGeo.setAttribute("aColorB", new THREE.BufferAttribute(shapeLibrary[0].colors.slice(), 3));
+      particleGeo.setAttribute("aSeed", new THREE.BufferAttribute(seeds, 1));
+      particleGeo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+
+      particleSystem = new THREE.Points(particleGeo, morphMat);
+      scene.add(particleSystem);
+    } else {
+      const targetShape = shapeLibrary[currentScene];
+      particleGeo.attributes.position.array.set(targetShape.positions);
+      particleGeo.attributes.aTarget.array.set(targetShape.positions);
+      particleGeo.attributes.aColorA.array.set(targetShape.colors);
+      particleGeo.attributes.aColorB.array.set(targetShape.colors);
+      particleGeo.attributes.position.needsUpdate = true;
+      particleGeo.attributes.aTarget.needsUpdate = true;
+      particleGeo.attributes.aColorA.needsUpdate = true;
+      particleGeo.attributes.aColorB.needsUpdate = true;
+      morphMat.uniforms.uMorph.value = 0;
+    }
+
+    brandTag.textContent = config.herName.trim()
       ? `FOR ${config.herName.trim().toUpperCase()}`
       : "FOR MY FAV PERSON";
+    buildCodeStream();
   }
 
-  function initParticles() {
-    starField = Array.from({ length: 140 }, () => ({
-      x: rand(-760, 760),
-      y: rand(-480, 480),
-      z: rand(-420, 680),
-      r: rand(1, 2.8),
-      gold: Math.random() < 0.52,
-      alpha: rand(0.2, 0.78),
-      phase: rand(0, Math.PI * 2)
-    }));
+  function startMorphTo(targetIdx) {
+    const dest = (targetIdx + SCENE_COUNT) % SCENE_COUNT;
+    if (dest === currentScene && !morphing) return;
 
-    vortexPetals = Array.from({ length: 110 }, () => ({
-      angle: rand(0, Math.PI * 2),
-      radius: rand(0.06, 1.05),
-      speed: rand(0.6, 1.45),
-      size: rand(20, 56),
-      spriteIdx: Math.floor(rand(0, PALETTES.length))
-    }));
+    const fromShape = shapeLibrary[currentScene];
+    const toShape = shapeLibrary[dest];
 
-    warpStreaks = Array.from({ length: 48 }, () => ({
-      angle: rand(0, Math.PI * 2),
-      dist: rand(0.05, 0.95),
-      len: rand(40, 140),
-      speed: rand(0.8, 1.8),
-      gold: Math.random() < 0.55
-    }));
+    particleGeo.attributes.position.array.set(fromShape.positions);
+    particleGeo.attributes.aColorA.array.set(fromShape.colors);
+    particleGeo.attributes.aTarget.array.set(toShape.positions);
+    particleGeo.attributes.aColorB.array.set(toShape.colors);
 
-    fiberThreads = Array.from({ length: 46 }, (_, i) => ({
-      spread: (i / 45 - 0.5) * 2.1,
-      heightMult: rand(1.15, 2.05),
-      swayPhase: rand(0, Math.PI * 2),
-      pulseOffset: rand(0, 1),
-      pulseSpeed: rand(0.32, 0.72)
-    }));
+    particleGeo.attributes.position.needsUpdate = true;
+    particleGeo.attributes.aColorA.needsUpdate = true;
+    particleGeo.attributes.aTarget.needsUpdate = true;
+    particleGeo.attributes.aColorB.needsUpdate = true;
+
+    nextScene = dest;
+    morphing = true;
+    phaseElapsed = 0;
+    morphMat.uniforms.uMorph.value = 0;
+    advanceQuote();
   }
 
-  // True 3D perspective projection with yaw, pitch, roll & camera offset
-  function project3D(x, y, z, cam) {
-    let dx = x - cam.x;
-    let dy = y - cam.y;
-    let dz = z - cam.z;
-
-    // Yaw (around Y axis)
-    const cy = Math.cos(cam.yaw);
-    const sy = Math.sin(cam.yaw);
-    const rx = dx * cy - dz * sy;
-    const rz1 = dx * sy + dz * cy;
-
-    // Pitch (around X axis)
-    const cp = Math.cos(cam.pitch);
-    const sp = Math.sin(cam.pitch);
-    const ry1 = dy * cp - rz1 * sp;
-    const rz = dy * sp + rz1 * cp;
-
-    // Reject points behind camera lens
-    if (rz < 35) return null;
-
-    const scale = cam.fov / rz;
-
-    // Roll (around screen center)
-    const cr = Math.cos(cam.roll);
-    const sr = Math.sin(cam.roll);
-    const sx = (rx * cr - ry1 * sr) * scale + width / 2;
-    const sy2 = (rx * sr + ry1 * cr) * scale + height / 2;
-
-    return { sx, sy: sy2, scale, rz };
-  }
-
-  // Volumetric rotating god-rays behind the glowing Hero Flower
-  function drawVolumetricRays(cx, cy, radius, time, intensity = 1) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.globalCompositeOperation = "screen";
-
-    const rayCount = 10;
-    for (let i = 0; i < rayCount; i++) {
-      const a = (i / rayCount) * Math.PI * 2 + time * 0.08;
-      ctx.save();
-      ctx.rotate(a);
-      const rg = ctx.createLinearGradient(0, 0, radius * 4.2, 0);
-      rg.addColorStop(0, `rgba(255, 224, 178, ${0.12 * intensity})`);
-      rg.addColorStop(0.45, `rgba(255, 118, 152, ${0.05 * intensity})`);
-      rg.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = rg;
-      ctx.beginPath();
-      ctx.moveTo(0, -8);
-      ctx.lineTo(radius * 4.2, -52);
-      ctx.lineTo(radius * 4.2, 52);
-      ctx.lineTo(0, 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
-  // Upgraded Hero Flower with travelling golden pulses climbing up each filament
-  function drawHeroFlower(cx, cy, radius, time, boost = 1) {
-    drawVolumetricRays(cx, cy, radius, time, boost);
-
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    const aura = ctx.createRadialGradient(0, 0, radius * 0.08, 0, 0, radius * 2.5);
-    aura.addColorStop(0, `rgba(255, 246, 220, ${0.52 * boost})`);
-    aura.addColorStop(0.32, `rgba(255, 134, 164, ${0.24 * boost})`);
-    aura.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Upward curved glowing fiber-optic stamens
-    for (const f of fiberThreads) {
-      const sway = Math.sin(time * 1.4 + f.swayPhase) * 6;
-      const tipX = f.spread * radius * 0.85 + sway;
-      const tipY = -radius * f.heightMult * (0.68 + Math.cos(f.spread * 1.1) * 0.34);
-
-      const lg = ctx.createLinearGradient(0, 0, tipX, tipY);
-      lg.addColorStop(0, "rgba(255, 248, 224, 0.9)");
-      lg.addColorStop(0.55, "rgba(255, 214, 145, 0.48)");
-      lg.addColorStop(1, "rgba(255, 240, 200, 0.04)");
-
-      ctx.strokeStyle = lg;
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(f.spread * 5, 0);
-      ctx.quadraticCurveTo(tipX * 0.38, tipY * 0.46, tipX, tipY);
-      ctx.stroke();
-
-      // Tip pearl
-      ctx.fillStyle = "rgba(255, 250, 232, 0.95)";
-      ctx.beginPath();
-      ctx.arc(tipX, tipY, 1.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Animated light spark climbing up the filament
-      const u = (time * f.pulseSpeed + f.pulseOffset) % 1;
-      const qx = (1 - u) * (1 - u) * (f.spread * 5) + 2 * (1 - u) * u * (tipX * 0.38) + u * u * tipX;
-      const qy = (1 - u) * (1 - u) * 0 + 2 * (1 - u) * u * (tipY * 0.46) + u * u * tipY;
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.sin(u * Math.PI) * 0.9})`;
-      ctx.beginPath();
-      ctx.arc(qx, qy, 2.0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Layered luminous lotus petals
-    const layers = [
-      { n: 13, rx: radius * 1.02, ry: radius * 0.36, color: "rgba(255, 196, 214, 0.8)" },
-      { n: 9, rx: radius * 0.68, ry: radius * 0.28, color: "rgba(255, 242, 240, 0.94)" }
-    ];
-    layers.forEach((layer, li) => {
-      for (let i = 0; i < layer.n; i++) {
-        const a = (i / layer.n) * Math.PI * 2 + time * (li === 0 ? 0.16 : -0.2);
-        ctx.save();
-        ctx.rotate(a);
-        ctx.scale(1, 0.4);
-        const pg = ctx.createRadialGradient(0, -layer.rx * 0.42, 2, 0, -layer.rx * 0.5, layer.rx * 0.72);
-        pg.addColorStop(0, "#ffffff");
-        pg.addColorStop(0.48, layer.color);
-        pg.addColorStop(1, "rgba(255, 120, 152, 0.08)");
-        ctx.fillStyle = pg;
-        ctx.beginPath();
-        ctx.ellipse(0, -layer.rx * 0.54, layer.ry, layer.rx * 0.54, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    });
-
-    const core = ctx.createRadialGradient(0, 0, 1, 0, 0, radius * 0.32);
-    core.addColorStop(0, "#ffffff");
-    core.addColorStop(0.55, "#ffe9b8");
-    core.addColorStop(1, "rgba(255, 165, 185, 0)");
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(0, 0, radius * 0.32, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
-  }
-
-  function renderBackdrop(time) {
-    ctx.fillStyle = "#040002";
-    ctx.fillRect(0, 0, width, height);
-
-    const cx = width / 2 + smoothPointerX * 28;
-    const cy = height * 0.42 + smoothPointerY * 18;
-    const pulse = 1 + Math.sin(time * 1.15) * 0.08;
-    const r = Math.max(width, height) * 0.65 * pulse;
-
-    const bg = ctx.createRadialGradient(cx, cy, 10, cx, cy, r);
-    bg.addColorStop(0, "rgba(130, 18, 50, 0.38)");
-    bg.addColorStop(0.42, "rgba(48, 6, 20, 0.28)");
-    bg.addColorStop(1, "rgba(4, 0, 2, 0)");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  function render3DStars(cam, time) {
-    ctx.save();
-    for (const s of starField) {
-      const p = project3D(s.x, s.y + Math.sin(time * 0.35 + s.phase) * 18, s.z, cam);
-      if (!p) continue;
-      if (p.sx < -10 || p.sx > width + 10 || p.sy < -10 || p.sy > height + 10) continue;
-      const rad = Math.max(0.6, s.r * p.scale * 1.1);
-      const tw = 0.7 + 0.3 * Math.sin(time * 2.2 + s.phase);
-      ctx.fillStyle = s.gold
-        ? `rgba(246, 213, 145, ${s.alpha * tw})`
-        : `rgba(255, 196, 214, ${s.alpha * tw * 0.85})`;
-      ctx.beginPath();
-      ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // Render depth-sorted 3D flower sculpture with simulated depth-of-field bokeh
-  function renderSculpture3D(points, cam, globalAlpha, beatScale, time, rippleMode = false) {
-    if (!points || !points.length || globalAlpha <= 0.01) return;
-
-    const projected = [];
-    for (let i = 0; i < points.length; i++) {
-      const pt = points[i];
-      const wobbleX = Math.sin(time * 0.85 + pt.phase) * pt.drift;
-      const wobbleY = Math.cos(time * 0.72 + pt.phase) * pt.drift * 0.65;
-      const rippleZ = rippleMode ? Math.sin(time * 1.6 - Math.hypot(pt.x, pt.y) * 0.025) * 26 : 0;
-
-      const wx = (pt.x + wobbleX) * beatScale;
-      const wy = (pt.y + wobbleY) * beatScale;
-      const wz = (pt.z + rippleZ) * beatScale;
-
-      const pr = project3D(wx, wy, wz, cam);
-      if (!pr) continue;
-      projected.push({ pt, pr });
-    }
-
-    // Painter's algorithm: farthest flowers first
-    projected.sort((a, b) => b.pr.rz - a.pr.rz);
-
-    for (let i = 0; i < projected.length; i++) {
-      const { pt, pr } = projected[i];
-      const sz = pt.size * pr.scale;
-      if (pr.sx + sz < 0 || pr.sx - sz > width || pr.sy + sz < 0 || pr.sy - sz > height) continue;
-
-      // Simulated depth-of-field: focal plane near rz = 620
-      const dofDist = Math.abs(pr.rz - 620);
-      const useBokeh = dofDist > 340 || pr.rz < 260;
-      const sprite = useBokeh ? bokehSprites[pt.spriteIdx] : sharpSprites[pt.spriteIdx];
-      const shimmer = 0.86 + 0.14 * Math.sin(time * 2.2 + pt.phase);
-      const depthFade = Math.min(1, Math.max(0.22, 1 - (pr.rz - 900) / 800));
-
-      ctx.globalAlpha = Math.max(0, Math.min(1, globalAlpha * pt.alpha * shimmer * depthFade));
-      ctx.save();
-      ctx.translate(pr.sx, pr.sy);
-      ctx.rotate(pt.rot + time * pt.rotSpeed);
-      ctx.drawImage(sprite, -sz / 2, -sz / 2, sz, sz);
-      ctx.restore();
-    }
-    ctx.globalAlpha = 1;
-  }
-
-  // Dramatic petal vortex + golden warp speed-streaks during camera dives
-  function renderDiveVortex(progress) {
-    const cx = width / 2;
-    const cy = height * 0.43;
-    const intensity = Math.sin(progress * Math.PI);
-
-    ctx.save();
-    // Golden speed streaks radiating from lens center
-    for (const s of warpStreaks) {
-      const d = (s.dist + progress * s.speed * 1.9) % 1.1;
-      const r1 = Math.pow(d, 1.8) * Math.max(width, height) * 0.85;
-      const r2 = r1 + s.len * (0.4 + d * 1.4);
-      const a = s.angle + progress * 0.45;
-      ctx.strokeStyle = s.gold
-        ? `rgba(246, 213, 145, ${intensity * 0.55 * d})`
-        : `rgba(255, 168, 192, ${intensity * 0.45 * d})`;
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-      ctx.stroke();
-    }
-
-    // Swirling 3D petals blasting past camera lens
-    for (const p of vortexPetals) {
-      const depth = (p.radius + progress * p.speed * 2.0) % 1.28;
-      const dist = Math.pow(depth, 2.0) * Math.max(width, height) * 0.96;
-      const px = cx + Math.cos(p.angle + progress * 0.85) * dist;
-      const py = cy + Math.sin(p.angle + progress * 0.85) * dist;
-      const sz = p.size * (0.45 + depth * 2.4);
-
-      const sprite = depth > 0.85 ? bokehSprites[p.spriteIdx] : sharpSprites[p.spriteIdx];
-      ctx.globalAlpha = Math.min(0.95, depth * 1.35) * intensity;
-      ctx.drawImage(sprite, px - sz / 2, py - sz / 2, sz, sz);
-    }
-
-    // Warm golden lens flare burst at peak dive
-    const flash = Math.pow(intensity, 2.3) * 0.62;
-    const fg = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.max(width, height) * 0.62);
-    fg.addColorStop(0, `rgba(255, 248, 228, ${flash})`);
-    fg.addColorStop(0.42, `rgba(255, 168, 192, ${flash * 0.48})`);
-    fg.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = fg;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
-  }
-
-  // Compute cinematic camera choreography for current scene
-  function computeCamera(sceneIdx, tNorm, time) {
-    const fov = Math.min(width, height) * 0.92;
-    const px = smoothPointerX;
-    const py = smoothPointerY;
-
-    let cam = {
-      x: 0,
-      y: 0,
-      z: -620,
-      yaw: 0,
-      pitch: 0,
-      roll: 0,
-      fov: Math.max(460, Math.min(fov, 760))
-    };
-
-    if (sceneIdx === 0) {
-      // Sweeping push-in + gentle cinematic arc around NITHYASHREE
-      cam.z = -740 + tNorm * 165;
-      cam.yaw = Math.sin(tNorm * Math.PI - Math.PI / 2) * 0.28 + px * 0.22;
-      cam.pitch = -0.06 + Math.sin(time * 0.5) * 0.03 + py * 0.12;
-      cam.roll = Math.sin(time * 0.35) * 0.035;
-    } else if (sceneIdx === 1) {
-      // True 3D orbital sweep revealing the volumetric beating heart
-      cam.z = -650 + Math.sin(tNorm * Math.PI) * 95;
-      cam.yaw = Math.sin(time * 0.55) * 0.48 + px * 0.28;
-      cam.pitch = Math.cos(time * 0.42) * 0.11 + py * 0.14;
-      cam.roll = Math.sin(time * 0.3) * 0.04;
-    } else if (sceneIdx === 2) {
-      // Tilted sweeping flyover of the 3D Celestial Flower Galaxy / Portrait
-      cam.z = -670 + tNorm * 120;
-      cam.yaw = (customPhotoImg ? Math.sin(time * 0.4) * 0.24 : Math.sin(time * 0.5) * 0.34) + px * 0.25;
-      cam.pitch = (customPhotoImg ? 0.04 : -0.26) + py * 0.15;
-      cam.roll = Math.sin(time * 0.28) * 0.03;
-    } else if (sceneIdx === 3) {
-      // Warm crane-up push-in on I LIKE YOU
-      cam.z = -680 + tNorm * 145;
-      cam.y = 32 - tNorm * 44;
-      cam.yaw = Math.cos(tNorm * Math.PI) * 0.26 + px * 0.22;
-      cam.pitch = 0.06 - tNorm * 0.08 + py * 0.12;
-      cam.roll = -Math.sin(time * 0.36) * 0.03;
-    } else {
-      // Grand pullback halo on MY FAV PERSON
-      cam.z = -560 - tNorm * 160;
-      cam.yaw = Math.sin(time * 0.45) * 0.3 + px * 0.24;
-      cam.pitch = -0.05 + py * 0.14;
-      cam.roll = Math.sin(time * 0.32) * 0.03;
-    }
-
-    return cam;
-  }
-
+  // ---------------------------------------------------------------------------
+  // 5. UI, QUOTES, POETIC CODE STREAM & AMBIENT AUDIO
+  // ---------------------------------------------------------------------------
   function getSceneLabel(idx) {
     if (idx === 0) return config.titleText.toUpperCase();
-    if (idx === 1) return "3D HEARTBEAT";
-    if (idx === 2) return customPhotoImg ? "FLOWER PORTRAIT" : "CELESTIAL BLOOM";
+    if (idx === 1) return "3D HEART";
+    if (idx === 2) return customPhotoImg ? "3D PORTRAIT" : "3D LOTUS ROSE";
     if (idx === 3) return config.closingText.toUpperCase();
     return "MY FAV PERSON";
   }
@@ -871,38 +758,22 @@
       btn.setAttribute("aria-label", `Go to scene ${i + 1}`);
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        jumpToScene(i);
+        startMorphTo(i);
       });
       sceneDotsEl.appendChild(btn);
     }
   }
 
   function updateDots() {
-    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, idx) => {
-      d.classList.toggle("active", idx === currentScene);
+    sceneDotsEl.querySelectorAll(".scene-dot").forEach((d, i) => {
+      d.classList.toggle("active", i === (morphing ? nextScene : currentScene));
     });
-    sceneLabel.textContent = getSceneLabel(currentScene);
-  }
-
-  function jumpToScene(targetIdx) {
-    currentScene = (targetIdx + SCENE_COUNT) % SCENE_COUNT;
-    phase = "hold";
-    phaseElapsed = 0;
-    updateDots();
-    advanceQuote();
-  }
-
-  function triggerDiveNext() {
-    if (phase === "dive") return;
-    phase = "dive";
-    phaseElapsed = 0;
+    sceneLabel.textContent = getSceneLabel(morphing ? nextScene : currentScene);
   }
 
   function showQuote(idx) {
     const list = config.quotes.length ? config.quotes : DEFAULT_QUOTES;
-    const raw = list[idx % list.length];
-    const line = raw.replaceAll("{{name}}", config.herName.trim() || "you");
-
+    const line = list[idx % list.length].replaceAll("{{name}}", config.herName.trim() || "you");
     quotePill.classList.add("fading");
     setTimeout(() => {
       quoteTag.textContent = config.herName.trim()
@@ -929,42 +800,34 @@
       .replace(/[^a-z0-9_]+/g, "_");
 
     const lines = [
-      `# --- written in light, petals & golden angles`,
-      `def flower(petals, threads):`,
-      `    for k in range(petals):`,
-      `        a = k * TAU / petals`,
-      `        petal(angle=a, curl=0.75, glow=GOLD)`,
-      `    for k in range(threads):`,
-      `        thread(angle=k * 2.39996, tip=PEARL)`,
-      ``,
+      `# --- real-time WebGL + GLSL + UnrealBloomPass`,
       `def ${fnName}():`,
-      `    energy = "warm, calm, unforgettable"`,
-      `    for p in surface("${config.titleText.toUpperCase()}"):`,
-      `        flower(8, 7).at(p, depth=True)`,
-      `    return appreciate(energy, pressure=0)`,
+      `    particles = 22000`,
+      `    bloom = UnrealBloomPass(strength=0.92)`,
+      `    return morph("${config.titleText.toUpperCase()}", glow=GOLD)`,
       ``,
-      `# --- volumetric heart in 3D space`,
-      `def heart(t, z):`,
-      `    x = 16 * sin(t) ** 3`,
+      `# --- 3D volumetric heart with living pulse`,
+      `def heart_3d(t, shell):`,
+      `    x = 16 * sin(t) ** 3 * shell`,
       `    y = 13*cos(t) - 5*cos(2*t) - 2*cos(3*t)`,
-      `    return bloom_3d(x, y, z, beat=72)`,
+      `    return bloom_volume(x, y, z=depth(shell))`,
       ``,
-      `# --- genuine reminder for you`,
-      `def why_i_like_you():`,
+      `# --- why I genuinely like you`,
+      `def good_vibes():`,
       `    return [`,
       `        "your laugh fixes heavy days",`,
       `        "talking to you feels effortless",`,
-      `        "you bring calm wherever you go",`,
+      `        "calm energy wherever you go",`,
       `    ]`,
       ``,
-      `# --- not a proposal, just pure honesty`,
+      `# --- no proposal, just pure honesty`,
       `while True:`,
       `    camera.orbit(target="${fnName}")`,
-      `    camera.dive(into=hero_flower)`,
+      `    particles.morph(into=hero_lotus)`,
       `    whisper("${config.closingText.toUpperCase()}")`
     ];
 
-    const highlight = (text) => {
+    const hi = (text) => {
       if (text.trim().startsWith("#")) return `<span class="tok-cm">${escapeHtml(text)}</span>`;
       return escapeHtml(text)
         .replace(/\b(def|for|in|return|while|True|False)\b/g, '<span class="tok-kw">$1</span>')
@@ -973,13 +836,12 @@
         .replace(/\b([a-z_][a-z0-9_]*)(?=\()/gi, '<span class="tok-fn">$1</span>');
     };
 
-    const fullLines = [...lines, "", ...lines];
-    codeStream.innerHTML = fullLines
-      .map((l, i) => `<span class="tok-ln">${String((i % lines.length) + 1).padStart(2, "0")}</span>${highlight(l)}`)
+    const doubled = [...lines, "", ...lines];
+    codeStream.innerHTML = doubled
+      .map((l, i) => `<span class="tok-ln">${String((i % lines.length) + 1).padStart(2, "0")}</span>${hi(l)}`)
       .join("\n");
   }
 
-  // Soft Web Audio dreamy ambient pad/chimes
   function startAmbientAudio() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -1003,17 +865,14 @@
       const now = audioCtx.currentTime;
       const chord = chords[cIdx % chords.length];
       cIdx++;
-
       chord.forEach((freq, i) => {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = i % 2 === 0 ? "sine" : "triangle";
         osc.frequency.setValueAtTime(freq, now);
-
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(0.024 / (i * 0.35 + 1), now + 1.5);
+        gain.gain.linearRampToValueAtTime(0.022 / (i * 0.35 + 1), now + 1.5);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.9);
-
         osc.connect(gain);
         gain.connect(audioCtx.destination);
         osc.start(now + i * 0.16);
@@ -1023,7 +882,7 @@
 
     playChord();
     clearInterval(chimeTimer);
-    chimeTimer = setInterval(playChord, 4300);
+    chimeTimer = setInterval(playChord, 4400);
   }
 
   function stopAmbientAudio() {
@@ -1033,118 +892,112 @@
     chimeTimer = null;
   }
 
-  // Main render loop
-  function frame(now) {
-    if (!lastFrame) lastFrame = now;
-    const dt = Math.min((now - lastFrame) / 1000, 0.05);
-    lastFrame = now;
+  // ---------------------------------------------------------------------------
+  // 6. MAIN 60FPS WEBGL RENDER LOOP WITH CINEMATIC CAMERA & BLOOM
+  // ---------------------------------------------------------------------------
+  const clock = new THREE.Clock();
+  let elapsed = 0;
 
-    // Smooth damped cursor parallax
-    smoothPointerX += (pointerX - smoothPointerX) * Math.min(1, dt * 4.5);
-    smoothPointerY += (pointerY - smoothPointerY) * Math.min(1, dt * 4.5);
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
 
     if (!paused) {
-      totalTime += dt;
+      elapsed += dt;
+      morphMat.uniforms.uTime.value = elapsed;
+
       if (started) {
         phaseElapsed += dt * 1000;
         quoteTimer += dt * 1000;
         if (quoteTimer > 5200) advanceQuote();
       }
 
+      if (morphing) {
+        const p = Math.min(1, phaseElapsed / MORPH_MS);
+        morphMat.uniforms.uMorph.value = p;
+        // Dramatic cinematic bloom spike during morph!
+        bloomPass.strength = 0.9 + Math.sin(p * Math.PI) * 0.72;
+        if (p >= 1) {
+          currentScene = nextScene;
+          morphing = false;
+          phaseElapsed = 0;
+          morphMat.uniforms.uMorph.value = 0;
+          const cur = shapeLibrary[currentScene];
+          particleGeo.attributes.position.array.set(cur.positions);
+          particleGeo.attributes.aColorA.array.set(cur.colors);
+          particleGeo.attributes.position.needsUpdate = true;
+          particleGeo.attributes.aColorA.needsUpdate = true;
+          updateDots();
+        }
+      } else {
+        bloomPass.strength = 0.88 + Math.sin(elapsed * 1.6) * 0.08;
+        if (started && phaseElapsed >= SCENE_HOLD_MS) {
+          startMorphTo(currentScene + 1);
+          updateDots();
+        }
+      }
+
+      // Scrolling poetic code
       codeScrollY += dt * 17;
       const halfH = codeStream.scrollHeight / 2;
       if (halfH > 0 && codeScrollY >= halfH) codeScrollY -= halfH;
       codeStream.style.transform = `translateY(-${codeScrollY}px)`;
     }
 
-    renderBackdrop(totalTime);
-
-    const heartBeat = currentScene === 1
-      ? 1 + Math.pow(Math.max(0, Math.sin(totalTime * 2.9)), 6) * 0.068
+    // Heartbeat shader pulse on Scene 1
+    const beat = (currentScene === 1 || (morphing && nextScene === 1))
+      ? 1 + Math.pow(Math.max(0, Math.sin(elapsed * 3.1)), 6) * 0.085
       : 1;
+    morphMat.uniforms.uBeat.value = beat;
 
-    if (phase === "hold") {
-      const tNorm = Math.min(1, phaseElapsed / SCENE_HOLD_MS);
-      const cam = computeCamera(currentScene, tNorm, totalTime);
+    // Animate 3D Hero Lotus flower
+    heroFlower.position.y = 5.0 + Math.sin(elapsed * 1.15) * 0.25;
+    heroFlower.rotation.y = elapsed * 0.22;
+    stamenGroup.rotation.y = -elapsed * 0.14;
 
-      render3DStars(cam, totalTime);
-
-      // Luminous Hero Flower floats at top-center of every scene
-      const heroY = height * 0.2 + Math.sin(totalTime * 1.1) * 7;
-      const heroR = Math.min(width, height) * 0.095;
-      drawHeroFlower(width / 2 + smoothPointerX * 14, heroY, heroR, totalTime, 1);
-
-      renderSculpture3D(
-        scenes[currentScene],
-        cam,
-        1,
-        heartBeat,
-        totalTime,
-        currentScene === 2 && !customPhotoImg
-      );
-
-      if (started && phaseElapsed >= SCENE_HOLD_MS) {
-        phase = "dive";
-        phaseElapsed = 0;
+    // Animate floating 3D tumbling petals
+    for (let i = 0; i < PETAL_INSTANCES; i++) {
+      const d = petalData[i];
+      if (!paused) {
+        d.theta += d.orbitSpeed * dt;
+        d.y += d.speedY * dt;
+        if (d.y > 10.5) d.y = -9.5;
+        d.rotX += d.spinX * dt;
+        d.rotY += d.spinY * dt;
       }
-    } else {
-      const p = Math.min(1, phaseElapsed / DIVE_MS);
-      const ease = p * p * (3 - 2 * p);
-      const nextScene = (currentScene + 1) % SCENE_COUNT;
+      dummy.position.set(Math.cos(d.theta) * d.radius, d.y, Math.sin(d.theta) * d.radius);
+      dummy.rotation.set(d.rotX, d.rotY, d.rotZ);
+      dummy.scale.setScalar(d.scale);
+      dummy.updateMatrix();
+      petalField.setMatrixAt(i, dummy.matrix);
+    }
+    petalField.instanceMatrix.needsUpdate = true;
 
-      if (p < 0.5) {
-        const sub = p / 0.5;
-        const cam = computeCamera(currentScene, 1, totalTime);
-        cam.z += Math.pow(sub, 2.2) * 520;
-        cam.roll += sub * 0.34;
-        render3DStars(cam, totalTime);
-        renderSculpture3D(scenes[currentScene], cam, 1 - sub, heartBeat, totalTime, currentScene === 2 && !customPhotoImg);
-        drawHeroFlower(
-          width / 2,
-          height * 0.2 + sub * height * 0.24,
-          Math.min(width, height) * (0.095 + sub * 0.22),
-          totalTime,
-          1 + sub * 0.85
-        );
-      } else {
-        const sub = (p - 0.5) / 0.5;
-        const cam = computeCamera(nextScene, 0, totalTime);
-        cam.z -= (1 - sub) * 520;
-        cam.roll -= (1 - sub) * 0.28;
-        render3DStars(cam, totalTime);
-        renderSculpture3D(scenes[nextScene], cam, sub, 1, totalTime, nextScene === 2 && !customPhotoImg);
-        drawHeroFlower(
-          width / 2,
-          height * 0.2,
-          Math.min(width, height) * 0.095,
-          totalTime,
-          0.7 + sub * 0.3
-        );
-      }
+    starField.rotation.y = elapsed * 0.018;
 
-      renderDiveVortex(ease);
+    // Smooth auto-orbit cinematic camera (yields gracefully if user drags!)
+    if (dragCooldown > 0) dragCooldown -= dt;
+    if (!isUserDragging && dragCooldown <= 0 && !paused) {
+      const active = morphing ? nextScene : currentScene;
+      const targetR = active === 1 ? 18.5 : active === 2 ? 19.5 : 21.8;
+      const sweepSpeed = active === 1 ? 0.28 : 0.18;
+      const az = Math.sin(elapsed * sweepSpeed) * 0.65;
+      const elev = active === 2 ? 4.8 + Math.sin(elapsed * 0.25) * 1.2 : 1.6 + Math.cos(elapsed * 0.22) * 1.4;
 
-      if (p >= 1) {
-        currentScene = nextScene;
-        phase = "hold";
-        phaseElapsed = 0;
-        updateDots();
-      }
+      const gx = Math.sin(az) * targetR;
+      const gz = Math.cos(az) * targetR;
+      camera.position.x += (gx - camera.position.x) * dt * 1.3;
+      camera.position.y += (elev - camera.position.y) * dt * 1.3;
+      camera.position.z += (gz - camera.position.z) * dt * 1.3;
     }
 
-    requestAnimationFrame(frame);
+    controls.update();
+    composer.render();
   }
 
-  function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    width = window.innerWidth;
-    height = window.innerHeight;
-    canvas.width = Math.floor(width * dpr);
-    canvas.height = Math.floor(height * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-
-  // Drawer helpers
+  // ---------------------------------------------------------------------------
+  // 7. EVENTS & CUSTOMIZE DRAWER
+  // ---------------------------------------------------------------------------
   function openDrawer() {
     nameInput.value = config.herName;
     titleInput.value = config.titleText;
@@ -1161,23 +1014,11 @@
     customizeDrawer.setAttribute("aria-hidden", "true");
   }
 
-  // Pointer parallax tracking
-  window.addEventListener("pointermove", (e) => {
-    pointerX = (e.clientX / window.innerWidth - 0.5) * 2;
-    pointerY = (e.clientY / window.innerHeight - 0.5) * 2;
-  });
-
-  // Event bindings
   startBtn.addEventListener("click", () => {
     started = true;
     introOverlay.classList.add("hidden");
     showQuote(0);
     startAmbientAudio();
-  });
-
-  canvas.addEventListener("click", () => {
-    if (!started) return;
-    triggerDiveNext();
   });
 
   pauseBtn.addEventListener("click", (e) => {
@@ -1210,7 +1051,8 @@
       img.onload = () => {
         customPhotoImg = img;
         photoStatus.textContent = `Loaded: ${file.name} (3D Portrait ready!)`;
-        scenes[2] = buildGalaxyOrPortrait3D();
+        shapeLibrary[2] = sampleLotusOrPortrait3D();
+        startMorphTo(2);
         updateDots();
       };
       img.src = reader.result;
@@ -1221,8 +1063,8 @@
   clearPhotoBtn.addEventListener("click", () => {
     customPhotoImg = null;
     photoInput.value = "";
-    photoStatus.textContent = "Using 3D celestial flower galaxy";
-    scenes[2] = buildGalaxyOrPortrait3D();
+    photoStatus.textContent = "Using 3D mathematical lotus rose";
+    shapeLibrary[2] = sampleLotusOrPortrait3D();
     updateDots();
   });
 
@@ -1230,13 +1072,10 @@
     config.herName = nameInput.value.trim();
     config.titleText = titleInput.value.trim() || DEFAULT_CONFIG.titleText;
     config.closingText = closingInput.value.trim() || DEFAULT_CONFIG.closingText;
-    const cleanedQuotes = quotesInput.value
-      .split("\n")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    config.quotes = cleanedQuotes.length ? cleanedQuotes : [...DEFAULT_QUOTES];
+    const cleaned = quotesInput.value.split("\n").map((s) => s.trim()).filter(Boolean);
+    config.quotes = cleaned.length ? cleaned : [...DEFAULT_QUOTES];
     saveConfig();
-    buildAllScenes();
+    buildAllShapes();
     updateDots();
     showQuote(0);
     closeDrawer();
@@ -1246,13 +1085,13 @@
     config = { ...DEFAULT_CONFIG, quotes: [...DEFAULT_QUOTES] };
     customPhotoImg = null;
     photoInput.value = "";
-    photoStatus.textContent = "Using 3D celestial flower galaxy";
+    photoStatus.textContent = "Using 3D mathematical lotus rose";
     saveConfig();
     nameInput.value = config.herName;
     titleInput.value = config.titleText;
     closingInput.value = config.closingText;
     quotesInput.value = config.quotes.join("\n");
-    buildAllScenes();
+    buildAllShapes();
     updateDots();
     showQuote(0);
   });
@@ -1262,9 +1101,13 @@
       if (e.key === "Escape") closeDrawer();
       return;
     }
-    if (e.key === "ArrowRight") triggerDiveNext();
-    else if (e.key === "ArrowLeft") jumpToScene(currentScene - 1);
-    else if (e.key === " ") {
+    if (e.key === "ArrowRight") {
+      startMorphTo(currentScene + 1);
+      updateDots();
+    } else if (e.key === "ArrowLeft") {
+      startMorphTo(currentScene - 1);
+      updateDots();
+    } else if (e.key === " ") {
       e.preventDefault();
       paused = !paused;
       pauseIcon.textContent = paused ? "▶" : "❚❚";
@@ -1272,14 +1115,21 @@
     }
   });
 
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+    composer.setSize(w, h);
+    bloomPass.resolution.set(w, h);
+    morphMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
+  });
 
   // Boot
-  createSprites();
-  initParticles();
-  resize();
   buildDots();
-  buildAllScenes();
+  buildAllShapes();
+  updateDots();
   showQuote(0);
-  requestAnimationFrame(frame);
+  animate();
 })();
