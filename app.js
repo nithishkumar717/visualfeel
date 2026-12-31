@@ -8,7 +8,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "nithyashree_flowers_3d_v4";
+  const STORAGE_KEY = "nithyashree_flowers_3d_v5";
   const LOOP_SECONDS = 12;
   const FLOWER_SIZE = 0.095;
   const GLOW = 0.3;
@@ -40,15 +40,18 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
 
   const DEFAULT_QUOTES = [
     "Happy New Year, Nithyashree — may every morning this year greet you with warmth, calm, and a great day ahead.",
-    "Thank you for being one of the brightest parts of how last year ended — grateful our paths crossed.",
-    "Here's to a fresh beginning filled with soft mornings, real laughter, and everything your heart quietly hopes for.",
-    "Some people turn ordinary conversations into the best part of the day — you do that effortlessly.",
-    "No big speech or pressure — just wanted to say I genuinely like you and really value having you around.",
-    "May the year ahead bring gentle days, bold dreams, and people who always notice the little things about you.",
-    "In a loud, rushing world, talking to you always feels peaceful, warm, and wonderfully easy.",
-    "Carry every good memory from the year behind you, and leave behind anything that ever felt heavy.",
-    "Keep being exactly who you are — kind, bright, and genuinely rare. Happy New Year and have a great day.",
-    "May this new chapter feel like sunshine after rain — grateful for the year that passed, excited for the one beginning."
+    "Thank you for being one of the brightest parts of how last year ended — quietly grateful our paths crossed.",
+    "Some people turn ordinary moments into the best part of the day — you do that just by being yourself.",
+    "No big speech or promise — just wanted to honestly tell you I genuinely like you and value having you around.",
+    "Carry every good memory forward and leave anything heavy behind — may this new year feel like sunshine after rain."
+  ];
+
+  const CHAPTER_TAGS = [
+    "I · HAPPY NEW YEAR · 2027",
+    "II · GRATEFUL FOR LAST YEAR",
+    "III · THE BRIGHTEST PART",
+    "IV · NO PRESSURE, JUST HONESTY",
+    "V · HERE'S TO A FRESH BEGINNING"
   ];
 
   const DEFAULT_CONFIG = {
@@ -549,27 +552,29 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
   // ---------------------------------------------------------------------------
   function showQuote(idx) {
     const list = config.quotes.length ? config.quotes : DEFAULT_QUOTES;
-    const raw = list[idx % list.length].replaceAll("{{name}}", config.herName.trim() || "you");
-    const isFirst = idx % list.length === 0;
+    const chIdx = idx % list.length;
+    const raw = list[chIdx].replaceAll("{{name}}", config.herName.trim() || "you");
+    const tag = CHAPTER_TAGS[chIdx % CHAPTER_TAGS.length];
     const words = raw.split(/\s+/).filter(Boolean);
 
     quotePill.classList.add("fading");
     setTimeout(() => {
-      quoteTag.textContent = isFirst ? "HAPPY NEW YEAR · 2027" : "FOR THE NEW YEAR";
+      quoteTag.textContent = tag;
       quoteText.innerHTML = words
         .map(
           (w, i) =>
-            `<span class="q-word" style="--wd:${i * 52}ms">${escapeHtml(i === 0 ? "“" + w : i === words.length - 1 ? w + "”" : w)}</span>`
+            `<span class="q-word" style="--wd:${i * 48}ms">${escapeHtml(i === 0 ? "“" + w : i === words.length - 1 ? w + "”" : w)}</span>`
         )
         .join("");
       quotePill.classList.remove("fading");
-    }, 360);
+    }, 340);
   }
 
   function advanceQuote() {
-    quoteIndex = (quoteIndex + 1) % Math.max(1, config.quotes.length);
+    const idx = cycleCount % Math.max(1, sculptures.length);
+    quoteIndex = idx;
     quoteTimer = 0;
-    showQuote(quoteIndex);
+    showQuote(idx);
   }
 
   function escapeHtml(s) {
@@ -648,8 +653,6 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, portraitCluster, rand } fro
           updateDots();
           advanceQuote();
         }
-        quoteTimer += dt * 1000;
-        if (quoteTimer > 5600) advanceQuote();
       } else {
         // Gentle idle showcase behind the welcome card
         simTime += dt * 0.12;
