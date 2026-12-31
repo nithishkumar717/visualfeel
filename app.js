@@ -161,10 +161,13 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   composer.addPass(new OutputPass());
 
   let wide = 1;
+  let isMobilePortrait = false;
   function resize() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    wide = Math.max(1, 0.82 / camera.aspect);
+    isMobilePortrait = camera.aspect < 0.85;
+    wide = Math.max(1, (isMobilePortrait ? 1.12 : 0.82) / camera.aspect);
+    wide = Math.min(wide, 2.55);
     renderer.setSize(window.innerWidth, window.innerHeight);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(window.innerWidth, window.innerHeight);
@@ -674,7 +677,9 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
 
     const a = (at("tilt", t) * Math.PI) / 180;
     const far = at("far", t) * (1 + (wide - 1) * Math.cos(a));
-    const y = at("y", t);
+    // Shift framing slightly downward on portrait mobile so flowers sit above the quote/code overlay
+    const mobileLift = isMobilePortrait ? -1.15 * Math.cos(a) : 0;
+    const y = at("y", t) + mobileLift;
 
     // Subtle gentle pointer sway when viewing front sculpture
     const swayAmt = Math.max(0, 1 - t * 2.5) * 0.85;
