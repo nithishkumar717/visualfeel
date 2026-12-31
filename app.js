@@ -314,32 +314,52 @@ import { LILY, cluster, rand } from "./flowers.js";
   // ---------------------------------------------------------------------------
   // 4. FLOATING 3D SUNLIT POLAROID MEMORY FRAMES (NO FUNERAL WREATHS!)
   // ---------------------------------------------------------------------------
+  // Reconstruct a razor-sharp full-square photo texture from portrait JSON (smooth upscaling, no dark vignette)
   function buildTextureFromPortraitJSON(data) {
-    const size = 256;
+    const grid = 86;
+    const src = document.createElement("canvas");
+    src.width = grid;
+    src.height = grid;
+    const sg = src.getContext("2d");
+    sg.fillStyle = "#fff8f4";
+    sg.fillRect(0, 0, grid, grid);
+
+    const arr = data && Array.isArray(data.d) ? data.d : [];
+    for (let i = 0; i < arr.length; i++) {
+      const [wx, wy, , cr, cg, cb, fade = 1] = arr[i];
+      const u = (wx / 2.15) * 0.5 + 0.5;
+      const v = -((wy + 1.82) / 2.15) * 0.5 + 0.5;
+      const gx = Math.round(u * (grid - 1));
+      const gy = Math.round(v * (grid - 1));
+      // Undo old circular vignette fade so the photo looks bright & natural edge-to-edge
+      const inv = fade > 0.25 ? 1 / fade : 1;
+      const r = Math.min(255, Math.round(cr * inv * 255));
+      const g = Math.min(255, Math.round(cg * inv * 255));
+      const b = Math.min(255, Math.round(cb * inv * 255));
+      sg.fillStyle = `rgb(${r},${g},${b})`;
+      sg.fillRect(gx, gy, 1, 1);
+    }
+
+    // High-quality upscaling onto 512x512 crisp canvas + gentle contrast polish
+    const size = 512;
     const c = document.createElement("canvas");
     c.width = size;
     c.height = size;
     const g = c.getContext("2d");
-
-    // Soft bright garden cream base
     g.fillStyle = "#fff8f4";
     g.fillRect(0, 0, size, size);
-
-    const arr = data && Array.isArray(data.d) ? data.d : [];
-    for (let i = 0; i < arr.length; i++) {
-      const [wx, wy, , cr, cg, cb] = arr[i];
-      // Convert normalized portrait coords (-2.15..2.15) back to clean square image canvas
-      const u = (wx / 2.15) * 0.5 + 0.5;
-      const v = -((wy + 1.82) / 2.15) * 0.5 + 0.5;
-      const px = u * size;
-      const py = v * size;
-      g.fillStyle = `rgb(${Math.round(Math.min(1, cr) * 255)}, ${Math.round(Math.min(1, cg) * 255)}, ${Math.round(Math.min(1, cb) * 255)})`;
-      g.fillRect(px - 2.4, py - 2.4, 4.8, 4.8);
-    }
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
+    g.filter = "contrast(1.06) brightness(1.03) saturate(1.06)";
+    // Slight 1.10x zoom neatly fills square corners past old circular mask
+    const pad = -size * 0.08;
+    g.drawImage(src, pad, pad, size - pad * 2, size - pad * 2);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     return tex;
   }
 
