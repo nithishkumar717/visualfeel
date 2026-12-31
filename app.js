@@ -8,7 +8,7 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "nithyashree_flowers_3d_v3";
+  const STORAGE_KEY = "nithyashree_flowers_3d_v4";
   const LOOP_SECONDS = 12;
   const FLOWER_SIZE = 0.095;
   const GLOW = 0.3;
@@ -39,16 +39,16 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   ];
 
   const DEFAULT_QUOTES = [
-    "Nithyashree, some people feel like sunshine without even trying — you're one of them.",
-    "You have a way of making ordinary conversations my favorite part of the day.",
-    "No pressure, no big speech — just wanted you to know I genuinely like you a lot.",
-    "Your smile fixes moods you don't even know were broken.",
-    "In a noisy world, talking to you always feels calm, warm, and easy.",
-    "You deserve soft mornings, real laughter, and people who notice the little things.",
-    "Honestly, Nithyashree, I'm just really glad our paths crossed when they did.",
-    "Keep being exactly who you are — it's more than enough, it's wonderful.",
-    "If kindness had a favorite sound, it would probably sound like you laughing.",
-    "Whenever I think of good energy and calm vibes, your name comes first."
+    "Happy New Year, Nithyashree — may every morning this year greet you with warmth, calm, and a great day ahead.",
+    "Thank you for being one of the brightest parts of how last year ended — grateful our paths crossed.",
+    "Here's to a fresh beginning filled with soft mornings, real laughter, and everything your heart quietly hopes for.",
+    "Some people turn ordinary conversations into the best part of the day — you do that effortlessly.",
+    "No big speech or pressure — just wanted to say I genuinely like you and really value having you around.",
+    "May the year ahead bring gentle days, bold dreams, and people who always notice the little things about you.",
+    "In a loud, rushing world, talking to you always feels peaceful, warm, and wonderfully easy.",
+    "Carry every good memory from the year behind you, and leave behind anything that ever felt heavy.",
+    "Keep being exactly who you are — kind, bright, and genuinely rare. Happy New Year and have a great day.",
+    "May this new chapter feel like sunshine after rain — grateful for the year that passed, excited for the one beginning."
   ];
 
   const DEFAULT_CONFIG = {
@@ -523,15 +523,21 @@ import { LILY, LILY_THREADS, PETALS, CROWN, cluster, rand } from "./flowers.js";
   // ---------------------------------------------------------------------------
   function showQuote(idx) {
     const list = config.quotes.length ? config.quotes : DEFAULT_QUOTES;
-    const line = list[idx % list.length].replaceAll("{{name}}", config.herName.trim() || "you");
+    const raw = list[idx % list.length].replaceAll("{{name}}", config.herName.trim() || "you");
+    const isFirst = idx % list.length === 0;
+    const words = raw.split(/\s+/).filter(Boolean);
+
     quotePill.classList.add("fading");
     setTimeout(() => {
-      quoteTag.textContent = config.herName.trim()
-        ? `FOR ${config.herName.trim().toUpperCase()}`
-        : "GOOD VIBES";
-      quoteText.textContent = `“${line}”`;
+      quoteTag.textContent = isFirst ? "HAPPY NEW YEAR · 2027" : "FOR THE NEW YEAR";
+      quoteText.innerHTML = words
+        .map(
+          (w, i) =>
+            `<span class="q-word" style="--wd:${i * 52}ms">${escapeHtml(i === 0 ? "“" + w : i === words.length - 1 ? w + "”" : w)}</span>`
+        )
+        .join("");
       quotePill.classList.remove("fading");
-    }, 280);
+    }, 360);
   }
 
   function advanceQuote() {
